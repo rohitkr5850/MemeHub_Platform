@@ -12,8 +12,9 @@ import ShareRounded from "@mui/icons-material/ShareRounded";
 import VisibilityRounded from "@mui/icons-material/VisibilityRounded";
 
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import useMemeView from "@/features/memes/hooks/useMemeView";
 import { useToast } from "@/shared/hooks/useToast";
-import { upvoteMeme } from "@/features/memes/services/memeService";
+import { setMemeVote } from "@/features/memes/services/memeService";
 import { formatDistanceToNow } from "@/shared/utils/dateUtils";
 
 async function copyText(text) {
@@ -39,7 +40,7 @@ async function copyText(text) {
 }
 
 const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction, compact = false, fitViewport = false }) => {
-  const { user, isAuthenticated, updateMemeUpvote } = useAuth();
+  const { user, isAuthenticated, updateMemeVote } = useAuth();
   const { showToast } = useToast();
   const [isVoting, setIsVoting] = useState(false);
   const [isLiked, setIsLiked] = useState(() => user?.upvotedMemes?.includes(String(meme._id)) ?? false);
@@ -54,7 +55,12 @@ const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction,
   const timeLabel = Number.isNaN(createdAt.getTime()) ? "Recently" : formatDistanceToNow(createdAt);
   const likeCount = Number(meme.upvotes) || 0;
   const commentCount = Number(meme.commentCount ?? meme.comments?.length) || 0;
-  const viewCount = Number(meme.views) || 0;
+  const { viewTargetRef, views: viewCount } = useMemeView({
+    memeId: meme._id,
+    creatorId: creator._id,
+    viewerId: user?.id ?? user?._id,
+    initialViews: meme.views,
+  });
 
   useEffect(() => {
     setIsLiked(user?.upvotedMemes?.includes(String(meme._id)) ?? false);
@@ -70,19 +76,25 @@ const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction,
     if (!isAuthenticated || isVoting) return;
 
     const nextLiked = !isLiked;
+    const previousVote = user?.upvotedMemes?.includes(String(meme._id))
+      ? "up"
+      : user?.downvotedMemes?.includes(String(meme._id))
+        ? "down"
+        : "none";
+    const nextVote = nextLiked ? "up" : "none";
     setIsVoting(true);
     setIsLiked(nextLiked);
     setOptimisticLikeCount(Math.max(0, likeCount + (nextLiked ? 1 : -1)));
     if (nextLiked) setLikeBurstId((currentId) => currentId + 1);
-    updateMemeUpvote(meme._id, nextLiked);
+    updateMemeVote(meme._id, nextVote);
     try {
-      const response = await upvoteMeme(meme._id);
+      const response = await setMemeVote(meme._id, nextVote);
       if (response?.meme) onVote?.(response.meme);
       setOptimisticLikeCount(null);
     } catch {
       setIsLiked(!nextLiked);
       setOptimisticLikeCount(null);
-      updateMemeUpvote(meme._id, !nextLiked);
+      updateMemeVote(meme._id, previousVote);
     } finally {
       setIsVoting(false);
     }
@@ -166,7 +178,7 @@ const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction,
               )}
             </div>
 
-            <div className="relative mx-3 mb-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl bg-base-200 sm:mx-5">
+            <div ref={viewTargetRef} className="relative mx-3 mb-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl bg-base-200 sm:mx-5">
               {imageFailed ? (
                 <div className="flex flex-col items-center gap-2 text-base-content/45" role="img" aria-label={`${meme.title}: image unavailable`}>
                   <ImageNotSupportedRounded fontSize="large" aria-hidden="true" />
@@ -211,7 +223,7 @@ const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction,
               )}
             </div>
 
-            <div className={`relative flex items-center justify-center overflow-hidden bg-base-200 ${compact ? "aspect-[4/3]" : "aspect-[16/10] max-h-[min(62vw,620px)]"}`}>
+            <div ref={viewTargetRef} className={`relative flex items-center justify-center overflow-hidden bg-base-200 ${compact ? "aspect-[4/3]" : "aspect-[16/10] max-h-[min(62vw,620px)]"}`}>
               {imageFailed ? (
                 <div className="flex flex-col items-center gap-2 text-base-content/45" role="img" aria-label={`${meme.title}: image unavailable`}>
                   <ImageNotSupportedRounded fontSize="large" aria-hidden="true" />

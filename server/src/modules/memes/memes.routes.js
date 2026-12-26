@@ -1,18 +1,26 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+import { createHmac } from 'node:crypto';
 import express from 'express';
 import { Op, QueryTypes } from 'sequelize';
 import { v2 as cloudinary } from 'cloudinary';
 import auth from '../../middleware/auth.js';
+import optionalAuth from '../../middleware/optionalAuth.js';
 import { sequelize } from '../../database/connection.js';
-import { Comment, Meme, MemeTag, Tag, User, UserBadge, Vote } from '../../models/index.js';
+import { Comment, Meme, MemeTag, MemeView, Tag, User, UserBadge, Vote, VoteEvent } from '../../models/index.js';
 import { pageOptions, parseId } from '../../utils/ids.js';
 import { toMeme } from '../../utils/serializers.js';
 import { removeLocalUpload, storeImageData } from '../../utils/uploads.js';
 
 const router = express.Router();
-const creatorInclude = { model: User, as: 'creator', attributes: ['id', 'username', 'profilePicture'] };
+const creatorInclude = {
+  model: User,
+  as: 'creator',
+  attributes: ['id', 'username', 'profilePicture'],
+  where: { isActive: true, isBlocked: false },
+  required: true,
+};
 const tagsInclude = { model: Tag, as: 'tags', attributes: ['name'], through: { attributes: [] } };
 const commentIncludes = [
   creatorInclude,
@@ -20,9 +28,16 @@ const commentIncludes = [
   {
     model: Comment,
     as: 'comments',
+    where: { isActive: true },
     separate: true,
     order: [['createdAt', 'ASC']],
-    include: [{ model: User, as: 'user', attributes: ['id', 'username', 'profilePicture'] }],
+    include: [{
+      model: User,
+      as: 'user',
+      attributes: ['id', 'username', 'profilePicture'],
+      where: { isActive: true, isBlocked: false },
+      required: true,
+    }],
   },
 ];
 
@@ -64,12 +79,14 @@ async function attachTags(meme, tagNames, transaction) {
 async function withCommentCounts(records) {
   const ids = records.map((meme) => meme.id);
   if (!ids.length) return [];
-  const rows = await Comment.findAll({
-    attributes: ['memeId', [sequelize.fn('COUNT', sequelize.col('id')), 'commentCount']],
-    where: { memeId: { [Op.in]: ids } },
-    group: ['memeId'],
-    raw: true,
-  });
+  const rows = await sequelize.query(
+    `SELECT c.meme_id AS memeId, COUNT(c.id) AS commentCount
+     FROM comments c JOIN users u ON u.id = c.user_id
+     WHERE c.meme_id IN (:ids) AND c.is_active = TRUE
+       AND u.is_active = TRUE AND u.is_blocked = FALSE
+     GROUP BY c.meme_id`,
+    { replacements: { ids }, type: QueryTypes.SELECT }
+  );
   const counts = new Map(rows.map((row) => [Number(row.memeId), Number(row.commentCount)]));
   return records.map((record) => {
     const serialized = toMeme(record);
@@ -81,7 +98,7 @@ async function withCommentCounts(records) {
 router.get('/', async (req, res) => {
   try {
     const { page, limit, offset } = pageOptions(req.query);
-    const where = timeFrameWhere(String(req.query.timeFrame || 'all'));
+    const where = { ...timeFrameWhere(String(req.query.timeFrame || 'all')), isActive: true };
     const tagName = String(req.query.tag || '').trim().replace(/^#/, '').toLowerCase();
     const search = String(req.query.search || '').trim().slice(0, 100);
     const requestedIds = String(req.query.ids || '')
@@ -106,7 +123,7 @@ router.get('/', async (req, res) => {
         { description: { [Op.like]: searchPattern } },
       ];
       const [users, tags] = await Promise.all([
-        User.findAll({ where: { username: { [Op.like]: searchPattern } }, attributes: ['id'] }),
+        User.findAll({ where: { username: { [Op.like]: searchPattern }, isActive: true, isBlocked: false }, attributes: ['id'] }),
         tagSearchTerm
           ? Tag.findAll({ where: { name: { [Op.like]: `%${tagSearchTerm}%` } }, attributes: ['id'] })
           : Promise.resolve([]),
@@ -125,7 +142,7 @@ router.get('/', async (req, res) => {
     const order = req.query.sort === 'top'
       ? [['upvotes', 'DESC'], ['createdAt', 'DESC']]
       : req.query.sort === 'hot'
-        ? [['views', 'DESC'], ['upvotes', 'DESC'], ['createdAt', 'DESC']]
+        ? [['uniqueViews', 'DESC'], ['upvotes', 'DESC'], ['createdAt', 'DESC']]
         : [['createdAt', 'DESC']];
     const { count, rows } = await Meme.findAndCountAll({
       where,
@@ -149,6 +166,7 @@ router.get('/trending-tags', async (req, res) => {
     const rows = await sequelize.query(
       `SELECT t.name AS tag, COUNT(mt.meme_id) AS count
        FROM tags t JOIN meme_tags mt ON mt.tag_id = t.id
+       JOIN memes m ON m.id = mt.meme_id AND m.is_active = TRUE
        GROUP BY t.id, t.name ORDER BY count DESC, t.name ASC LIMIT :limit`,
       { replacements: { limit }, type: QueryTypes.SELECT }
     );
@@ -163,10 +181,9 @@ router.get('/:id', async (req, res) => {
   try {
     const id = parseId(req.params.id);
     if (!id) return res.status(400).json({ message: 'Invalid meme ID' });
-    const found = await Meme.findByPk(id);
+    const found = await Meme.findOne({ where: { id, isActive: true }, include: [creatorInclude] });
     if (!found) return res.status(404).json({ message: 'Meme not found' });
-    await found.increment('views');
-    const meme = await Meme.findByPk(id, { include: commentIncludes });
+    const meme = await Meme.findOne({ where: { id, isActive: true }, include: commentIncludes });
     return res.json(toMeme(meme));
   } catch (error) {
     console.error('Error fetching meme:', error);
@@ -224,53 +241,114 @@ router.post('/', auth, async (req, res) => {
   }
 });
 
-async function castVote(req, res, voteType) {
+router.post('/:id/view', optionalAuth, async (req, res) => {
+  try {
+    const memeId = parseId(req.params.id);
+    const userId = parseId(req.user?.userId);
+    const visitorId = String(req.body?.visitorId || '');
+    if (!memeId) return res.status(400).json({ message: 'Invalid meme ID' });
+    if (!userId && !/^[a-zA-Z0-9-]{16,128}$/.test(visitorId)) {
+      return res.status(400).json({ message: 'A valid visitor ID is required' });
+    }
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const meme = await Meme.findOne({ where: { id: memeId, isActive: true }, transaction });
+      if (!meme) return { error: 'Meme not found', status: 404 };
+      if (userId && userId === meme.creatorId) {
+        return { counted: false, views: Number(meme.uniqueViews || 0) };
+      }
+
+      const hashSecret = process.env.VIEWER_HASH_SECRET || process.env.JWT_SECRET;
+      if (!hashSecret) return { error: 'View tracking is not configured', status: 503 };
+      const identity = userId ? `user:${userId}` : `visitor:${visitorId}`;
+      const viewerKey = createHmac('sha256', hashSecret)
+        .update(identity)
+        .digest('hex');
+      const [, created] = await MemeView.findOrCreate({
+        where: { memeId, viewerKey },
+        defaults: { memeId, creatorId: meme.creatorId, viewerKey },
+        transaction,
+      });
+      if (created) await meme.increment('uniqueViews', { transaction });
+      if (created) await meme.reload({ transaction });
+      return { counted: created, views: Number(meme.uniqueViews || 0) };
+    });
+
+    if (result.error) return res.status(result.status).json({ message: result.error });
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error('Error recording meme view:', error);
+    return res.status(500).json({ message: 'Server error' });
+  }
+});
+
+async function castVote(req, res, requestedVoteType) {
   const memeId = parseId(req.params.id);
   const userId = parseId(req.user.userId);
   if (!memeId) return res.status(400).json({ message: 'Invalid meme ID' });
   if (!userId) return res.status(401).json({ message: 'Token is not valid' });
+  if (!['up', 'down', 'none'].includes(requestedVoteType)) {
+    return res.status(400).json({ message: 'Vote type must be up, down, or none' });
+  }
 
   try {
     const result = await sequelize.transaction(async (transaction) => {
-      const meme = await Meme.findByPk(memeId, { transaction, lock: transaction.LOCK.UPDATE });
+      const meme = await Meme.findOne({ where: { id: memeId, isActive: true }, transaction, lock: transaction.LOCK.UPDATE });
       if (!meme) return { error: 'Meme not found', status: 404 };
       const existing = await Vote.findOne({ where: { memeId, userId }, transaction, lock: transaction.LOCK.UPDATE });
-      if (existing?.voteType === voteType) {
-        await existing.destroy({ transaction });
-        await meme.decrement(voteType === 'up' ? 'upvotes' : 'downvotes', { transaction });
-        await meme.reload({ transaction });
-        return { meme, removed: true };
+      const previousVoteType = existing?.voteType || null;
+      if (previousVoteType === requestedVoteType || (!previousVoteType && requestedVoteType === 'none')) {
+        return { meme, changed: false };
       }
 
-      const oldType = existing?.voteType;
-      if (existing) await existing.update({ voteType }, { transaction });
-      else await Vote.create({ memeId, userId, voteType }, { transaction });
+      if (requestedVoteType === 'none') await existing.destroy({ transaction });
+      else if (existing) await existing.update({ voteType: requestedVoteType }, { transaction });
+      else await Vote.create({ memeId, userId, voteType: requestedVoteType }, { transaction });
 
-      if (!oldType) await meme.increment(voteType === 'up' ? 'upvotes' : 'downvotes', { transaction });
-      else {
-        await meme.increment({ upvotes: voteType === 'up' ? 1 : -1, downvotes: voteType === 'down' ? 1 : -1 }, { transaction });
+      const previousScore = previousVoteType === 'up' ? 1 : previousVoteType === 'down' ? -1 : 0;
+      const nextScore = requestedVoteType === 'up' ? 1 : requestedVoteType === 'down' ? -1 : 0;
+      const upvoteDelta = Number(requestedVoteType === 'up') - Number(previousVoteType === 'up');
+      const downvoteDelta = Number(requestedVoteType === 'down') - Number(previousVoteType === 'down');
+      const scoreDelta = nextScore - previousScore;
+
+      if (upvoteDelta || downvoteDelta) {
+        await meme.increment({ upvotes: upvoteDelta, downvotes: downvoteDelta }, { transaction });
       }
+      await VoteEvent.create({
+        memeId,
+        creatorId: meme.creatorId,
+        userId,
+        previousVoteType,
+        newVoteType: requestedVoteType === 'none' ? null : requestedVoteType,
+        scoreDelta,
+        upvoteDelta,
+        downvoteDelta,
+      }, { transaction });
+
       await meme.reload({ transaction });
-      if (voteType === 'up' && meme.upvotes >= 100) {
+      if (requestedVoteType === 'up' && meme.upvotes >= 100) {
         await UserBadge.findOrCreate({ where: { userId: meme.creatorId, badge: 'viral_post' }, transaction });
       }
-      return { meme };
+      return { meme, changed: true };
     });
     if (result.error) return res.status(result.status).json({ message: result.error });
     const meme = await Meme.findByPk(memeId, { include: [creatorInclude, tagsInclude] });
-    let message;
-    if (result.removed) {
-      message = voteType === 'up' ? 'Meme unliked successfully' : 'Downvote removed successfully';
-    } else {
-      message = voteType === 'up' ? 'Meme upvoted successfully' : 'Meme downvoted successfully';
-    }
+    const message = !result.changed
+      ? 'Vote unchanged'
+      : requestedVoteType === 'up'
+        ? 'Meme liked successfully'
+        : requestedVoteType === 'down'
+          ? 'Meme downvoted successfully'
+          : 'Vote removed successfully';
     return res.json({ message, meme: toMeme(meme) });
   } catch (error) {
-    console.error(`Error ${voteType}voting meme:`, error);
+    console.error('Error updating meme vote:', error);
     return res.status(500).json({ message: 'Server error' });
   }
 }
 
+router.put('/:id/vote', auth, (req, res) => castVote(req, res, req.body?.voteType));
+// Keep the original routes working for existing clients; setting the same vote is now idempotent.
 router.post('/:id/upvote', auth, (req, res) => castVote(req, res, 'up'));
 router.post('/:id/downvote', auth, (req, res) => castVote(req, res, 'down'));
 
@@ -282,7 +360,7 @@ router.post('/:id/comments', auth, async (req, res) => {
     if (!memeId) return res.status(400).json({ message: 'Invalid meme ID' });
     if (!text) return res.status(400).json({ message: 'Comment text is required' });
     if (text.length > 140) return res.status(400).json({ message: 'Comment must be 140 characters or less' });
-    const meme = await Meme.findByPk(memeId);
+    const meme = await Meme.findOne({ where: { id: memeId, isActive: true } });
     if (!meme) return res.status(404).json({ message: 'Meme not found' });
     const comment = await Comment.create({ memeId, userId, text });
     const withUser = await Comment.findByPk(comment.id, {
@@ -290,7 +368,10 @@ router.post('/:id/comments', auth, async (req, res) => {
     });
 
     const creatorCommentCount = await sequelize.query(
-      `SELECT COUNT(c.id) AS total FROM comments c JOIN memes m ON m.id = c.meme_id WHERE m.creator_id = :creatorId`,
+      `SELECT COUNT(c.id) AS total FROM comments c JOIN memes m ON m.id = c.meme_id
+       JOIN users u ON u.id = c.user_id
+       WHERE m.creator_id = :creatorId AND m.is_active = TRUE AND c.is_active = TRUE
+         AND u.is_active = TRUE AND u.is_blocked = FALSE`,
       { replacements: { creatorId: meme.creatorId }, type: QueryTypes.SELECT }
     );
     if (Number(creatorCommentCount[0]?.total) >= 50) {
@@ -308,6 +389,52 @@ router.post('/:id/comments', auth, async (req, res) => {
     });
   } catch (error) {
     console.error('Error adding comment:', error);
+    return res.status(500).json({ message: 'Server error' });
+  }
+});
+
+router.patch('/:id/active', auth, async (req, res) => {
+  try {
+    const memeId = parseId(req.params.id);
+    const userId = parseId(req.user.userId);
+    if (!memeId) return res.status(400).json({ message: 'Invalid meme ID' });
+    if (typeof req.body.isActive !== 'boolean') {
+      return res.status(400).json({ message: 'isActive must be true or false' });
+    }
+    const meme = await Meme.findByPk(memeId);
+    if (!meme) return res.status(404).json({ message: 'Meme not found' });
+    if (meme.creatorId !== userId) return res.status(403).json({ message: 'Not authorized to update this meme' });
+    await meme.update({ isActive: req.body.isActive });
+    return res.json({ message: req.body.isActive ? 'Meme is visible again' : 'Meme hidden', meme: toMeme(meme) });
+  } catch (error) {
+    console.error('Error changing meme visibility:', error);
+    return res.status(500).json({ message: 'Server error' });
+  }
+});
+
+router.patch('/:id/comments/:commentId/active', auth, async (req, res) => {
+  try {
+    const memeId = parseId(req.params.id);
+    const commentId = parseId(req.params.commentId);
+    const userId = parseId(req.user.userId);
+    if (!memeId || !commentId) return res.status(400).json({ message: 'Invalid meme or comment ID' });
+    if (typeof req.body.isActive !== 'boolean') {
+      return res.status(400).json({ message: 'isActive must be true or false' });
+    }
+    const [meme, comment] = await Promise.all([
+      Meme.findByPk(memeId),
+      Comment.findOne({ where: { id: commentId, memeId } }),
+    ]);
+    if (!meme || !comment) return res.status(404).json({ message: 'Comment not found' });
+    if (meme.creatorId !== userId && comment.userId !== userId) {
+      return res.status(403).json({ message: 'Only the meme creator or comment author can update comment visibility' });
+    }
+    await comment.update({ isActive: req.body.isActive });
+    return res.json({ message: req.body.isActive ? 'Comment is visible again' : 'Comment hidden', comment: {
+      _id: String(comment.id), text: comment.text, isActive: comment.isActive, createdAt: comment.createdAt,
+    } });
+  } catch (error) {
+    console.error('Error changing comment visibility:', error);
     return res.status(500).json({ message: 'Server error' });
   }
 });

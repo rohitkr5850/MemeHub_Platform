@@ -35,9 +35,9 @@ function Brand() {
     <Link
       to="/"
       aria-label="MemeHub home"
-      className="group inline-flex min-w-0 items-center gap-2.5 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-base-100"
+      className="inline-flex min-w-0 items-center gap-2.5 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-base-100"
     >
-      <BrandMark className="h-10 w-10 rounded-[15px] transition duration-200 group-hover:-rotate-3 group-hover:scale-105 sm:h-11 sm:w-11" />
+      <BrandMark className="h-10 w-10 rounded-[15px] sm:h-11 sm:w-11" />
       <span className="min-w-0 leading-none">
         <span className="block font-display text-[1.35rem] font-extrabold tracking-tight text-base-content sm:text-2xl">
           Meme<span className="text-primary-500">Hub</span>
@@ -344,10 +344,10 @@ function Navbar() {
                 </Link>
                 <Link
                   to="/register"
-                  className="inline-flex h-11 items-center gap-2 rounded-2xl bg-primary-500 px-4 text-sm font-bold text-white shadow-md shadow-primary-500/20 transition hover:-translate-y-0.5 hover:bg-primary-600 hover:shadow-lg hover:shadow-primary-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-base-100"
+                  className="inline-flex h-11 items-center gap-2 rounded-2xl bg-primary-500 px-4 text-sm font-bold text-white shadow-md shadow-primary-500/20 transition-colors hover:bg-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-base-100"
                 >
                   Sign up
-                  <PlusCircle size={16} aria-hidden="true" />
+                  <UserRound size={16} aria-hidden="true" />
                 </Link>
               </>
             )}

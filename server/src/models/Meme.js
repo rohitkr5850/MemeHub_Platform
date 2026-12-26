@@ -46,6 +46,18 @@ const Meme = sequelize.define(
       allowNull: false,
       defaultValue: 0,
     },
+    uniqueViews: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
+      defaultValue: 0,
+      field: 'unique_views',
+    },
+    isActive: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+      field: 'is_active',
+    },
   },
   {
     tableName: 'memes',

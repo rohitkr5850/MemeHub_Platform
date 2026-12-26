@@ -1,24 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import FavoriteBorderRounded from '@mui/icons-material/FavoriteBorderRounded';
+import FavoriteRounded from '@mui/icons-material/FavoriteRounded';
 import {
   Clock,
   Eye,
   MessageSquare,
   Send,
   Share2,
-  ThumbsDown,
-  ThumbsUp,
 } from 'lucide-react';
 
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import useMemeView from '@/features/memes/hooks/useMemeView';
 import { useToast } from '@/shared/hooks/useToast';
 import LoadingSpinner from '@/shared/components/ui/LoadingSpinner';
 import {
   addComment,
-  downvoteMeme,
   getMemeById,
-  upvoteMeme,
+  setMemeVote,
 } from '@/features/memes/services/memeService';
 import { formatDistanceToNow } from '@/shared/utils/dateUtils';
 
@@ -56,14 +56,24 @@ const Avatar = ({ src, name, size = 'h-10 w-10' }) => (
 const MemeDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
+  const { user, isAuthenticated, updateMemeVote } = useAuth();
   const { showToast } = useToast();
 
   const [meme, setMeme] = useState(null);
   const [loading, setLoading] = useState(true);
   const [comment, setComment] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isVoting, setIsVoting] = useState(false);
+  const [isLiked, setIsLiked] = useState(() => user?.upvotedMemes?.includes(String(id)) ?? false);
+  const [optimisticLikeCount, setOptimisticLikeCount] = useState(null);
+  const [likeBurstId, setLikeBurstId] = useState(0);
   const commentsListRef = useRef(null);
+  const { viewTargetRef, views } = useMemeView({
+    memeId: id,
+    creatorId: meme?.creator?._id,
+    viewerId: user?.id ?? user?._id,
+    initialViews: meme?.views,
+  });
 
   useEffect(() => {
     let isActive = true;
@@ -99,32 +109,53 @@ const MemeDetail = () => {
     });
   }, [id, meme?.comments?.length]);
 
+  useEffect(() => {
+    if (!likeBurstId) return undefined;
+    const timeoutId = window.setTimeout(() => setLikeBurstId(0), 930);
+    return () => window.clearTimeout(timeoutId);
+  }, [likeBurstId]);
+
+  useEffect(() => {
+    setIsLiked(user?.upvotedMemes?.includes(String(id)) ?? false);
+  }, [id, user?.upvotedMemes]);
+
   const refreshMeme = async () => {
     const updated = await getMemeById(id);
     setMeme(updated);
   };
 
-  const handleUpvote = async () => {
+  const handleLike = async () => {
     if (!isAuthenticated) return showToast('You need to login to vote', 'info');
+    if (isVoting) return;
+    const nextLiked = !isLiked;
+    const previousVote = user?.upvotedMemes?.includes(String(id))
+      ? 'up'
+      : user?.downvotedMemes?.includes(String(id))
+        ? 'down'
+        : 'none';
+    const nextVoteType = nextLiked ? 'up' : 'none';
 
+    setIsVoting(true);
+    setIsLiked(nextLiked);
+    setOptimisticLikeCount(Math.max(0, Number(meme.upvotes || 0) + (nextLiked ? 1 : -1)));
+    if (nextLiked) setLikeBurstId((currentId) => currentId + 1);
+    updateMemeVote(id, nextVoteType);
     try {
-      await upvoteMeme(id);
-      await refreshMeme();
-      showToast('Upvoted!', 'success');
+      const response = await setMemeVote(id, nextVoteType);
+      if (response?.meme) {
+        setMeme((current) => current ? {
+          ...current,
+          upvotes: response.meme.upvotes,
+        } : current);
+      }
+      setOptimisticLikeCount(null);
     } catch {
-      showToast('Failed to upvote', 'error');
-    }
-  };
-
-  const handleDownvote = async () => {
-    if (!isAuthenticated) return showToast('You need to login to vote', 'info');
-
-    try {
-      await downvoteMeme(id);
-      await refreshMeme();
-      showToast('Downvoted!', 'success');
-    } catch {
-      showToast('Failed to downvote', 'error');
+      setIsLiked(!nextLiked);
+      setOptimisticLikeCount(null);
+      updateMemeVote(id, previousVote);
+      showToast('Failed to update vote', 'error');
+    } finally {
+      setIsVoting(false);
     }
   };
 
@@ -233,35 +264,43 @@ const MemeDetail = () => {
           )}
         </div>
 
-        <div className="flex h-[38vh] min-h-[250px] max-h-[430px] items-center justify-center bg-transparent sm:h-[48vh] sm:max-h-[560px] lg:h-auto lg:min-h-0 lg:max-h-none lg:flex-1">
+        <div ref={viewTargetRef} className="relative flex h-[38vh] min-h-[250px] max-h-[430px] items-center justify-center overflow-hidden sm:h-[48vh] sm:max-h-[560px] lg:h-auto lg:min-h-0 lg:max-h-none lg:flex-1">
           <img
             src={meme.imageUrl}
             alt={meme.title}
             className="max-h-full max-w-full rounded-2xl object-contain"
             style={{ borderRadius: '24px', clipPath: 'inset(0 round 24px)' }}
           />
+          <AnimatePresence>
+            {likeBurstId > 0 && (
+              <motion.div
+                key={likeBurstId}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-6 z-10 flex justify-center"
+                initial={{ opacity: 0, y: 76, scale: 0.6 }}
+                animate={{ opacity: [0, 1, 1, 0], y: [76, 12, -120, -170], scale: [0.6, 1.08, 1, 0.95] }}
+                transition={{ duration: 0.95, times: [0, 0.16, 0.72, 1], ease: 'easeOut' }}
+              >
+                <FavoriteRounded sx={{ fontSize: { xs: 72, sm: 88, lg: 104 } }} className="text-[#ff3040] drop-shadow-[0_3px_16px_rgba(0,0,0,0.7)]" />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-base-300 px-4 py-3 sm:px-5 lg:py-4">
           <button
             type="button"
-            onClick={handleUpvote}
-            className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-base-300 px-3 text-sm font-semibold transition hover:border-primary-500/50 hover:bg-base-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-            aria-label={`Upvote meme, ${meme.upvotes ?? 0} upvotes`}
+            onClick={handleLike}
+            disabled={isVoting}
+            aria-pressed={isLiked}
+            className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl px-2.5 text-sm font-semibold transition-colors disabled:cursor-default disabled:opacity-60 ${isLiked ? 'text-[#ff3040]' : 'text-base-content/65 hover:bg-[#ff3040]/10 hover:text-[#ff3040]'}`}
+            aria-label={`${isLiked ? 'Unlike' : 'Like'} meme, ${optimisticLikeCount ?? meme.upvotes ?? 0} likes`}
+            title={isLiked ? 'Unlike meme' : 'Like meme'}
           >
-            <ThumbsUp size={16} className="text-primary-500" />
-            <span>{meme.upvotes ?? 0}</span>
+            {isLiked ? <FavoriteRounded fontSize="small" aria-hidden="true" /> : <FavoriteBorderRounded fontSize="small" aria-hidden="true" />}
+            <span>{optimisticLikeCount ?? meme.upvotes ?? 0}</span>
           </button>
-          <button
-            type="button"
-            onClick={handleDownvote}
-            className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-base-300 px-3 text-sm font-semibold transition hover:border-primary-500/50 hover:bg-base-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-            aria-label={`Downvote meme, ${meme.downvotes ?? 0} downvotes`}
-          >
-            <ThumbsDown size={16} className="text-gray-500" />
-            <span>{meme.downvotes ?? 0}</span>
-          </button>
-          <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-gray-500"><Eye size={15} />{meme.views ?? 0} views</span>
+          <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-gray-500"><Eye size={15} />{views} views</span>
         </div>
       </section>
 

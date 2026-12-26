@@ -47,6 +47,18 @@ const User = sequelize.define(
       allowNull: false,
       defaultValue: '',
     },
+    isActive: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+      field: 'is_active',
+    },
+    isBlocked: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      field: 'is_blocked',
+    },
   },
   {
     tableName: 'users',

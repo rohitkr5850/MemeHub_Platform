@@ -14,6 +14,7 @@ export const AuthContext = createContext({
   googleLogin: async () => {},
   logout: () => {},
   checkAuth: async () => false,
+  updateMemeVote: () => {},
   updateMemeUpvote: () => {},
 });
 
@@ -32,16 +33,27 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const updateMemeUpvote = useCallback((memeId, isUpvoted) => {
+  const updateMemeVote = useCallback((memeId, voteType) => {
     const id = String(memeId);
     setUser((currentUser) => {
       if (!currentUser) return currentUser;
       const upvotedMemes = new Set((currentUser.upvotedMemes || []).map(String));
-      if (isUpvoted) upvotedMemes.add(id);
-      else upvotedMemes.delete(id);
-      return { ...currentUser, upvotedMemes: [...upvotedMemes] };
+      const downvotedMemes = new Set((currentUser.downvotedMemes || []).map(String));
+      upvotedMemes.delete(id);
+      downvotedMemes.delete(id);
+      if (voteType === 'up') upvotedMemes.add(id);
+      if (voteType === 'down') downvotedMemes.add(id);
+      return {
+        ...currentUser,
+        upvotedMemes: [...upvotedMemes],
+        downvotedMemes: [...downvotedMemes],
+      };
     });
   }, []);
+
+  const updateMemeUpvote = useCallback((memeId, isUpvoted) => {
+    updateMemeVote(memeId, isUpvoted ? 'up' : 'none');
+  }, [updateMemeVote]);
 
   const checkAuth = useCallback(async () => {
     const token = Cookies.get("mh_token");
@@ -164,6 +176,7 @@ export const AuthProvider = ({ children }) => {
         googleLogin,
         logout,
         checkAuth,
+        updateMemeVote,
         updateMemeUpvote,
       }}
     >

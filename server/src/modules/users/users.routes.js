@@ -2,7 +2,7 @@ import express from 'express';
 import { QueryTypes, Op } from 'sequelize';
 import auth from '../../middleware/auth.js';
 import { sequelize } from '../../database/connection.js';
-import { User, Meme, Comment, Vote, UserBadge, Tag } from '../../models/index.js';
+import { User, Meme, Vote, UserBadge, Tag } from '../../models/index.js';
 import { toMeme, toUser } from '../../utils/serializers.js';
 import { pageOptions, parseId } from '../../utils/ids.js';
 import { removeLocalUpload, storeImageData } from '../../utils/uploads.js';
@@ -11,9 +11,31 @@ const router = express.Router();
 const creatorInclude = { model: User, as: 'creator', attributes: ['id', 'username', 'profilePicture'] };
 const tagsInclude = { model: Tag, as: 'tags', attributes: ['name'], through: { attributes: [] } };
 
-function dateFromTimeFrame(timeFrame) {
-  const durations = { '24h': 24 * 60 * 60 * 1000, week: 7 * 24 * 60 * 60 * 1000, month: 30 * 24 * 60 * 60 * 1000 };
-  return durations[timeFrame] ? new Date(Date.now() - durations[timeFrame]) : null;
+function leaderboardRange(timeFrame, now = new Date()) {
+  if (timeFrame === 'all') return null;
+  const offset = 330 * 60 * 1000;
+  const localNow = new Date(now.getTime() + offset);
+  const year = localNow.getUTCFullYear();
+  const month = localNow.getUTCMonth();
+  const day = localNow.getUTCDate();
+  let start;
+  let end;
+
+  if (timeFrame === '24h') {
+    start = Date.UTC(year, month, day) - offset;
+    end = start + 24 * 60 * 60 * 1000;
+  } else if (timeFrame === 'week') {
+    const daysSinceMonday = (localNow.getUTCDay() + 6) % 7;
+    start = Date.UTC(year, month, day - daysSinceMonday) - offset;
+    end = start + 7 * 24 * 60 * 60 * 1000;
+  } else if (timeFrame === 'month') {
+    start = Date.UTC(year, month, 1) - offset;
+    end = Date.UTC(year, month + 1, 1) - offset;
+  } else {
+    return undefined;
+  }
+
+  return { start: new Date(start), end: new Date(end) };
 }
 
 async function badgesFor(userId) {
@@ -46,19 +68,62 @@ router.get('/leaderboard', auth, async (req, res) => {
   try {
     const timeFrame = String(req.query.timeFrame || 'week');
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 10));
-    const dateFrom = dateFromTimeFrame(timeFrame);
-    const dateClause = dateFrom ? 'AND m.created_at >= :dateFrom' : '';
+    const range = leaderboardRange(timeFrame);
+    if (range === undefined) return res.status(400).json({ message: 'Invalid leaderboard time frame' });
+    const memeDateClause = range ? 'AND created_at >= :periodStart AND created_at < :periodEnd' : '';
+    const replacements = { limit };
+    if (range) {
+      replacements.periodStart = range.start;
+      replacements.periodEnd = range.end;
+    }
+    const voteAggregation = range
+      ? `SELECT ve.creator_id, SUM(ve.upvote_delta) AS total_upvotes,
+           SUM(ve.downvote_delta) AS total_downvotes, SUM(ve.score_delta) AS total_score,
+           COUNT(*) AS vote_activity
+         FROM vote_events ve JOIN memes m ON m.id = ve.meme_id
+         WHERE ve.created_at >= :periodStart AND ve.created_at < :periodEnd AND m.is_active = TRUE
+         GROUP BY ve.creator_id`
+      : `SELECT m.creator_id, SUM(v.vote_type = 'up') AS total_upvotes,
+           SUM(v.vote_type = 'down') AS total_downvotes,
+           SUM(CASE WHEN v.vote_type = 'up' THEN 1 ELSE -1 END) AS total_score,
+           COUNT(*) AS vote_activity
+         FROM votes v JOIN memes m ON m.id = v.meme_id AND m.is_active = TRUE
+         GROUP BY m.creator_id`;
     const entries = await sequelize.query(
       `SELECT u.id AS userId, u.username, u.profile_picture AS profilePicture,
-        COUNT(m.id) AS totalMemes, COALESCE(SUM(m.upvotes), 0) AS totalUpvotes,
-        COALESCE(SUM(m.downvotes), 0) AS totalDownvotes,
-        COALESCE(SUM(m.upvotes - m.downvotes), 0) AS totalScore,
-        COALESCE(SUM(m.views), 0) AS totalViews,
-        COALESCE(SUM((SELECT COUNT(*) FROM comments c WHERE c.meme_id = m.id)), 0) AS totalComments
-       FROM users u JOIN memes m ON m.creator_id = u.id ${dateClause}
-       GROUP BY u.id, u.username, u.profile_picture
-       ORDER BY totalScore DESC, totalUpvotes DESC LIMIT :limit`,
-      { replacements: { dateFrom, limit }, type: QueryTypes.SELECT }
+        COALESCE(mc.total_memes, 0) AS totalMemes,
+        COALESCE(ve.total_upvotes, 0) AS totalUpvotes,
+        COALESCE(ve.total_downvotes, 0) AS totalDownvotes,
+        COALESCE(ve.total_score, 0) AS totalScore,
+        COALESCE(mv.total_views, 0) AS totalViews,
+        COALESCE(cc.total_comments, 0) AS totalComments
+       FROM users u
+       LEFT JOIN (
+         SELECT creator_id, COUNT(*) AS total_memes
+         FROM memes WHERE is_active = TRUE ${memeDateClause}
+         GROUP BY creator_id
+       ) mc ON mc.creator_id = u.id
+       LEFT JOIN (
+         ${voteAggregation}
+       ) ve ON ve.creator_id = u.id
+       LEFT JOIN (
+         SELECT mv.creator_id, COUNT(*) AS total_views
+         FROM meme_views mv JOIN memes m ON m.id = mv.meme_id AND m.is_active = TRUE
+         WHERE 1 = 1 ${range ? 'AND mv.created_at >= :periodStart AND mv.created_at < :periodEnd' : ''}
+         GROUP BY mv.creator_id
+       ) mv ON mv.creator_id = u.id
+       LEFT JOIN (
+         SELECT m.creator_id, COUNT(c.id) AS total_comments
+         FROM comments c JOIN memes m ON m.id = c.meme_id AND m.is_active = TRUE
+         JOIN users cu ON cu.id = c.user_id AND cu.is_active = TRUE AND cu.is_blocked = FALSE
+         WHERE c.is_active = TRUE ${range ? 'AND c.created_at >= :periodStart AND c.created_at < :periodEnd' : ''}
+         GROUP BY m.creator_id
+       ) cc ON cc.creator_id = u.id
+       WHERE u.is_active = TRUE AND u.is_blocked = FALSE
+         AND (mc.creator_id IS NOT NULL OR ve.creator_id IS NOT NULL
+         OR mv.creator_id IS NOT NULL OR cc.creator_id IS NOT NULL)
+       ORDER BY totalScore DESC, totalUpvotes DESC, u.id ASC LIMIT :limit`,
+      { replacements, type: QueryTypes.SELECT }
     );
     const ids = entries.map((entry) => Number(entry.userId));
     const badgeRows = ids.length
@@ -78,9 +143,6 @@ router.get('/leaderboard', auth, async (req, res) => {
       badges: badgeMap.get(Number(entry.userId)) || [],
       rank: index + 1,
     }));
-    if (timeFrame === 'week' && leaderboard.length) {
-      await UserBadge.findOrCreate({ where: { userId: Number(leaderboard[0].userId), badge: 'weekly_winner' } });
-    }
     return res.json(leaderboard);
   } catch (error) {
     console.error('Error fetching leaderboard:', error);
@@ -92,29 +154,31 @@ router.get('/:id/stats', async (req, res) => {
   try {
     const userId = parseId(req.params.id);
     if (!userId) return res.status(400).json({ message: 'Invalid user ID' });
-    const user = await User.findByPk(userId);
+    const user = await User.findOne({ where: { id: userId, isActive: true, isBlocked: false } });
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     const [summary] = await sequelize.query(
       `SELECT COUNT(m.id) AS totalMemes, COALESCE(SUM(m.upvotes), 0) AS totalUpvotes,
         COALESCE(SUM(m.downvotes), 0) AS totalDownvotes,
         COALESCE(SUM(m.upvotes - m.downvotes), 0) AS totalScore,
-        COALESCE(SUM(m.views), 0) AS totalViews,
-        COALESCE(SUM((SELECT COUNT(*) FROM comments c WHERE c.meme_id = m.id)), 0) AS totalComments,
+        COALESCE(SUM(m.unique_views), 0) AS totalViews,
+        COALESCE(SUM((SELECT COUNT(*) FROM comments c JOIN users cu ON cu.id = c.user_id
+          WHERE c.meme_id = m.id AND c.is_active = TRUE
+            AND cu.is_active = TRUE AND cu.is_blocked = FALSE)), 0) AS totalComments,
         COALESCE(ROUND(AVG(m.upvotes - m.downvotes), 2), 0) AS averageScore
-       FROM memes m WHERE m.creator_id = :userId`,
+       FROM memes m WHERE m.creator_id = :userId AND m.is_active = TRUE`,
       { replacements: { userId }, type: QueryTypes.SELECT }
     );
     const stats = Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value)]));
     const topRecord = await Meme.findOne({
-      where: { creatorId: userId },
+      where: { creatorId: userId, isActive: true },
       order: [['upvotes', 'DESC'], ['createdAt', 'DESC']],
       include: [creatorInclude, tagsInclude],
     });
     const timelineRows = await sequelize.query(
       `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS date, COUNT(*) AS count,
-        SUM(upvotes) AS upvotes, SUM(views) AS views
-       FROM memes WHERE creator_id = :userId GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d') ORDER BY date ASC`,
+        SUM(upvotes) AS upvotes, SUM(unique_views) AS views
+       FROM memes WHERE creator_id = :userId AND is_active = TRUE GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d') ORDER BY date ASC`,
       { replacements: { userId }, type: QueryTypes.SELECT }
     );
     const timeline = timelineRows.map((row) => ({
@@ -136,11 +200,11 @@ router.get('/:id/memes', async (req, res) => {
     if (!userId) return res.status(400).json({ message: 'Invalid user ID' });
     const { page, limit, offset } = pageOptions(req.query);
     const sort = req.query.sort === 'top' ? [['upvotes', 'DESC'], ['createdAt', 'DESC']] : [['createdAt', 'DESC']];
-    const user = await User.findByPk(userId, { attributes: ['id'] });
+    const user = await User.findOne({ where: { id: userId, isActive: true, isBlocked: false }, attributes: ['id'] });
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     const { count, rows } = await Meme.findAndCountAll({
-      where: { creatorId: userId },
+      where: { creatorId: userId, isActive: true },
       order: sort,
       offset,
       limit,
@@ -148,12 +212,14 @@ router.get('/:id/memes', async (req, res) => {
       distinct: true,
     });
     const ids = rows.map((meme) => meme.id);
-    const commentCounts = ids.length ? await Comment.findAll({
-      attributes: ['memeId', [sequelize.fn('COUNT', sequelize.col('id')), 'commentCount']],
-      where: { memeId: { [Op.in]: ids } },
-      group: ['memeId'],
-      raw: true,
-    }) : [];
+    const commentCounts = ids.length ? await sequelize.query(
+      `SELECT c.meme_id AS memeId, COUNT(c.id) AS commentCount
+       FROM comments c JOIN users u ON u.id = c.user_id
+       WHERE c.meme_id IN (:ids) AND c.is_active = TRUE
+         AND u.is_active = TRUE AND u.is_blocked = FALSE
+       GROUP BY c.meme_id`,
+      { replacements: { ids }, type: QueryTypes.SELECT }
+    ) : [];
     const countMap = new Map(commentCounts.map((row) => [Number(row.memeId), Number(row.commentCount)]));
     const memes = rows.map((meme) => {
       const serialized = toMeme(meme);
@@ -232,7 +298,7 @@ router.get('/:id', async (req, res) => {
   try {
     const userId = parseId(req.params.id);
     if (!userId) return res.status(400).json({ message: 'Invalid user ID' });
-    const user = await User.findByPk(userId);
+    const user = await User.findOne({ where: { id: userId, isActive: true, isBlocked: false } });
     if (!user) return res.status(404).json({ message: 'User not found' });
     return res.json(toUser(user, { badges: await badgesFor(userId) }));
   } catch (error) {

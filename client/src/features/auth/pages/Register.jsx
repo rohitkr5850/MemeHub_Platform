@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
-import { GoogleLogin } from "@react-oauth/google";
 import AlternateEmailRounded from "@mui/icons-material/AlternateEmailRounded";
 import ArrowForwardRounded from "@mui/icons-material/ArrowForwardRounded";
 import LockOutlined from "@mui/icons-material/LockOutlined";
@@ -10,6 +9,7 @@ import VisibilityRounded from "@mui/icons-material/VisibilityRounded";
 import VisibilityOffRounded from "@mui/icons-material/VisibilityOffRounded";
 
 import AuthLayout from "@/features/auth/components/AuthLayout";
+import GoogleAuthButton from "@/features/auth/components/GoogleAuthButton";
 import LoadingSpinner from "@/shared/components/ui/LoadingSpinner";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { useToast } from "@/shared/hooks/useToast";
@@ -57,6 +57,7 @@ const Register = () => {
 
   return (
     <AuthLayout
+      compact
       title="Create your account"
       subtitle="A username, email, and password are all you need to join in."
       panelTitle="Bring your sense of humor."
@@ -68,7 +69,7 @@ const Register = () => {
         </>
       )}
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 lg:space-y-3" noValidate>
         <div>
           <label htmlFor="username" className="mb-2 block text-sm font-semibold">Username</label>
           <div className="relative">
@@ -184,17 +185,19 @@ const Register = () => {
         </button>
       </form>
 
-      <div className="mt-5">
+      <div className="mt-4">
         {googleSignInAvailable ? (
           <>
-            <div className="mb-4 flex items-center gap-3 text-xs font-medium text-base-content/45">
+            <div className="mb-3 flex items-center gap-3 text-xs font-medium text-base-content/45">
               <span className="h-px flex-1 bg-base-300" />
-              OR SIGN UP WITH
+              OR
               <span className="h-px flex-1 bg-base-300" />
             </div>
-            <div className="flex justify-center">
-              <GoogleLogin onSuccess={handleGoogleSuccess} onError={() => showToast("Google signup failed. Please try again.", "error")} />
-            </div>
+            <GoogleAuthButton
+              onSuccess={handleGoogleSuccess}
+              onError={() => showToast("Google signup failed. Please try again.", "error")}
+              text="signup_with"
+            />
           </>
         ) : (
           <p className="rounded-xl bg-base-200 px-4 py-3 text-center text-xs text-base-content/60">

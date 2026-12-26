@@ -63,24 +63,27 @@ export const createMeme = async (memeData) => {
   }
 };
 
-//UPVOTE MEME
-export const upvoteMeme = async (id) => {
+// Set the viewer's vote to an explicit state. Repeating a request is safe.
+export const setMemeVote = async (id, voteType) => {
   try {
-    const response = await axios.post(`${API_URL}/api/memes/${id}/upvote`);
+    const response = await axios.put(`${API_URL}/api/memes/${id}/vote`, { voteType });
     return response.data;
   } catch (error) {
-    console.error("Error upvoting meme", error);
+    console.error("Error updating meme vote", error);
     throw error;
   }
 };
 
-//DOWNVOTE MEME
-export const downvoteMeme = async (id) => {
+export const upvoteMeme = (id) => setMemeVote(id, "up");
+export const downvoteMeme = (id) => setMemeVote(id, "down");
+export const removeMemeVote = (id) => setMemeVote(id, "none");
+
+export const recordMemeView = async (id, visitorId) => {
   try {
-    const response = await axios.post(`${API_URL}/api/memes/${id}/downvote`);
+    const response = await axios.post(`${API_URL}/api/memes/${id}/view`, { visitorId });
     return response.data;
   } catch (error) {
-    console.error("Error downvoting meme", error);
+    console.error("Error recording meme view", error);
     throw error;
   }
 };

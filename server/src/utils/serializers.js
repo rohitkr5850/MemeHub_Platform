@@ -8,6 +8,7 @@ export function toUser(record, extras = {}) {
   const downvotedMemes = extras.downvotedMemes ?? user.votes?.filter((vote) => vote.voteType === 'down').map((vote) => String(vote.memeId)) ?? [];
 
   const { password, userBadges, votes, ...publicUser } = user;
+  delete publicUser.isBlocked;
   return {
     ...publicUser,
     _id: String(user.id),
@@ -21,9 +22,11 @@ export function toUser(record, extras = {}) {
 export function toMeme(record) {
   if (!record) return null;
   const meme = asPlain(record);
-  const { creatorId, tags = [], comments = [], ...rest } = meme;
+  const { creatorId, tags = [], comments = [], uniqueViews, views, ...rest } = meme;
   return {
     ...rest,
+    // `views` is the public field; the legacy per-request counter is no longer used.
+    views: Number(uniqueViews ?? views ?? 0),
     _id: String(meme.id),
     creator: meme.creator ? toUser(meme.creator, { badges: [] }) : String(creatorId),
     tags: tags.map((tag) => (typeof tag === 'string' ? tag : tag.name)),

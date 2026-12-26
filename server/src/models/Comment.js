@@ -23,6 +23,12 @@ const Comment = sequelize.define(
       type: DataTypes.STRING(140),
       allowNull: false,
     },
+    isActive: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+      field: 'is_active',
+    },
   },
   {
     tableName: 'comments',

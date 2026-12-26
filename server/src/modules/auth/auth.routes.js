@@ -130,6 +130,15 @@ router.post('/login', async (req, res) => {
     if (!user?.password || !(await bcrypt.compare(password, user.password))) {
       return res.status(400).json({ message: 'Invalid email or password' });
     }
+    if (user.isBlocked) {
+      return res.status(403).json({
+        code: 'ACCOUNT_SUSPENDED',
+        message: 'Due to unusual activity, your account has been suspended.',
+      });
+    }
+    if (!user.isActive) {
+      return res.status(403).json({ code: 'ACCOUNT_INACTIVE', message: 'This account is currently inactive.' });
+    }
     return res.json({ message: 'Login successful', token: makeToken(user), user: await publicUser(user) });
   } catch (error) {
     console.error('Login error:', error);
@@ -315,7 +324,18 @@ router.post('/google', async (req, res) => {
         email,
         profilePicture: payload.picture || '',
       });
-    } else if (!user.googleId) {
+    }
+
+    if (user.isBlocked) {
+      return res.status(403).json({
+        code: 'ACCOUNT_SUSPENDED',
+        message: 'Due to unusual activity, your account has been suspended.',
+      });
+    }
+    if (!user.isActive) {
+      return res.status(403).json({ code: 'ACCOUNT_INACTIVE', message: 'This account is currently inactive.' });
+    }
+    if (!user.googleId) {
       await user.update({ googleId: payload.sub, profilePicture: user.profilePicture || payload.picture || '' });
     }
 

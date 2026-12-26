@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import EmojiEventsRoundedIcon from '@mui/icons-material/EmojiEventsRounded';
-import ThumbUpAltRoundedIcon from '@mui/icons-material/ThumbUpAltRounded';
-import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
 import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
@@ -61,29 +59,6 @@ function BadgePill({ badgeId }) {
       <Icon sx={{ fontSize: 14 }} aria-hidden="true" />
       <span className="truncate">{badge.name}</span>
     </span>
-  );
-}
-
-function CreatorStats({ entry, compact = false }) {
-  const stats = [
-    { label: 'Upvotes', value: entry.totalUpvotes, Icon: ThumbUpAltRoundedIcon },
-    { label: 'Views', value: entry.totalViews, Icon: VisibilityRoundedIcon },
-    { label: 'Memes', value: entry.totalMemes, Icon: ImageRoundedIcon },
-    { label: 'Comments', value: entry.totalComments, Icon: ChatBubbleOutlineRoundedIcon },
-  ];
-
-  return (
-    <div className={`grid grid-cols-2 gap-x-3 gap-y-2 ${compact ? 'mt-4 text-xs' : 'mt-4 sm:grid-cols-4 sm:text-sm'}`}>
-      {stats.map(({ label, value, Icon }) => (
-        <div key={label} className="flex min-w-0 items-center gap-1.5 text-base-content/65">
-          <Icon sx={{ fontSize: compact ? 15 : 17 }} className="shrink-0 text-primary-500" aria-hidden="true" />
-          <span className="truncate">
-            <span className="font-semibold text-base-content">{formatCount(value)}</span>{' '}
-            {label.toLowerCase()}
-          </span>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -184,7 +159,6 @@ function RankingRow({ entry, index }) {
             <h3 className="max-w-full truncate font-bold text-base-content">{entry.username}</h3>
             {entry.badges?.slice(0, 1).map((badgeId) => <BadgePill key={badgeId} badgeId={badgeId} />)}
           </div>
-          <CreatorStats entry={entry} />
         </div>
         <div className="shrink-0 pl-1 text-right">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-base-content/45 sm:text-xs">Score</p>
@@ -259,13 +233,13 @@ export default function Leaderboard() {
             <h1 className="font-display text-3xl font-extrabold tracking-tight sm:text-4xl">Leaderboard</h1>
             <p className="mt-2 max-w-xl text-sm leading-6 text-base-content/65 sm:text-base">
               {timeFrame === 'all'
-                ? 'Creators ranked by the all-time net votes their memes have earned.'
-                : `Creators ranked by the net votes their memes earned ${selectedPeriod}.`}
+                ? 'Creators ranked by their total score across all memes.'
+                : `Creators ranked by score earned ${selectedPeriod}, including activity on older memes.`}
             </p>
           </div>
           <div className="flex w-fit items-center gap-2 rounded-2xl border border-base-300/80 bg-base-100/85 px-3.5 py-2.5 shadow-sm">
             <EmojiEventsRoundedIcon className="text-primary-500" aria-hidden="true" />
-            <span className="text-xs font-semibold text-base-content/70">Net votes decide the rank</span>
+            <span className="text-xs font-semibold text-base-content/70">Score decides the rank</span>
           </div>
         </div>
       </motion.header>

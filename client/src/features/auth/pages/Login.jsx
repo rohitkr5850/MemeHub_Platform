@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
-import { GoogleLogin } from "@react-oauth/google";
 import AlternateEmailRounded from "@mui/icons-material/AlternateEmailRounded";
 import ArrowForwardRounded from "@mui/icons-material/ArrowForwardRounded";
 import LockOutlined from "@mui/icons-material/LockOutlined";
@@ -9,6 +8,7 @@ import VisibilityRounded from "@mui/icons-material/VisibilityRounded";
 import VisibilityOffRounded from "@mui/icons-material/VisibilityOffRounded";
 
 import AuthLayout from "@/features/auth/components/AuthLayout";
+import GoogleAuthButton from "@/features/auth/components/GoogleAuthButton";
 import LoadingSpinner from "@/shared/components/ui/LoadingSpinner";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { useToast } from "@/shared/hooks/useToast";
@@ -69,6 +69,7 @@ const Login = () => {
 
   return (
     <AuthLayout
+      compact
       title="Welcome back"
       subtitle="Sign in to pick up where your meme feed left off."
       panelTitle="Your meme people are here."
@@ -80,7 +81,7 @@ const Login = () => {
         </>
       )}
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-5 lg:space-y-3" noValidate>
         <div>
           <label htmlFor="identifier" className="mb-2 block text-sm font-semibold">Email or username</label>
           <div className="relative">
@@ -162,12 +163,14 @@ const Login = () => {
           <>
             <div className="mb-5 flex items-center gap-3 text-xs font-medium text-base-content/45">
               <span className="h-px flex-1 bg-base-300" />
-              OR CONTINUE WITH
+              OR
               <span className="h-px flex-1 bg-base-300" />
             </div>
-            <div className="flex justify-center">
-              <GoogleLogin onSuccess={handleGoogleSuccess} onError={() => showToast("Google login failed. Please try again.", "error")} />
-            </div>
+            <GoogleAuthButton
+              onSuccess={handleGoogleSuccess}
+              onError={() => showToast("Google login failed. Please try again.", "error")}
+              text="signin_with"
+            />
           </>
         ) : (
           <p className="rounded-xl bg-base-200 px-4 py-3 text-center text-xs text-base-content/60">

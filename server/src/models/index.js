@@ -4,6 +4,8 @@ import Comment from './Comment.js';
 import Tag from './Tag.js';
 import MemeTag from './MemeTag.js';
 import Vote from './Vote.js';
+import VoteEvent from './VoteEvent.js';
+import MemeView from './MemeView.js';
 import UserBadge from './UserBadge.js';
 import PasswordResetToken from './PasswordResetToken.js';
 
@@ -46,4 +48,4 @@ UserBadge.belongsTo(User, { as: 'user', foreignKey: 'userId' });
 User.hasMany(PasswordResetToken, { as: 'passwordResetTokens', foreignKey: 'userId', onDelete: 'CASCADE' });
 PasswordResetToken.belongsTo(User, { as: 'user', foreignKey: 'userId' });
 
-export { User, Meme, Comment, Tag, MemeTag, Vote, UserBadge, PasswordResetToken };
+export { User, Meme, Comment, Tag, MemeTag, Vote, VoteEvent, MemeView, UserBadge, PasswordResetToken };
