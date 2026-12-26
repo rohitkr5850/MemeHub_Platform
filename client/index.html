@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="memehub">
+<html lang="en" data-theme="memeHubDark" style="color-scheme: dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -9,6 +9,13 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@500;600;700&display=swap" rel="stylesheet">
     <title>MemeHub - The Internet's Playground for Memes</title>
     <meta name="description" content="Create, share, and track viral memes on MemeHub - the ultimate meme platform for creators and enthusiasts." />
+    <script>
+      try {
+        const useDarkTheme = localStorage.getItem('mh-theme') !== 'light';
+        document.documentElement.dataset.theme = useDarkTheme ? 'memeHubDark' : 'memehub';
+        document.documentElement.style.colorScheme = useDarkTheme ? 'dark' : 'light';
+      } catch {}
+    </script>
   </head>
   <body class="bg-base-100 text-neutral">
     <div id="root"></div>

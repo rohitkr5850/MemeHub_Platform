@@ -1,76 +1,83 @@
-# MemeHub - The Internet's Playground for Memes
+# MemeHub Platform
 
+MemeHub is a meme sharing app with a React client and an Express API. The API uses MySQL through Sequelize.
 
-MemeHub is a full-stack meme sharing platform where users can create, share, and track viral memes. It provides a comprehensive ecosystem for meme enthusiasts to showcase their creativity, engage with other creators, and compete for recognition on the leaderboard.
+## Repository layout
 
-## ✨ Features
+```text
+MemeHub_Platform/
+├── client/                         # React + Vite application
+│   ├── public/                     # Static assets
+│   └── src/
+│       ├── app/                    # Route tree and app-level pages
+│       ├── features/
+│       │   ├── auth/               # Login, registration, password reset
+│       │   ├── dashboard/          # Creator dashboard
+│       │   ├── leaderboard/        # Creator rankings
+│       │   ├── memes/              # Feed, meme detail, meme studio
+│       │   └── profile/            # Profile settings and user API
+│       ├── shared/                 # Reusable UI, hooks, config, API client
+│       ├── index.css               # Global styles
+│       └── main.jsx                # Browser entry point and providers
+├── server/                         # Express API and database setup
+│   ├── config/                     # Sequelize CLI configuration
+│   ├── db/migrations/              # Versioned MySQL schema changes
+│   ├── src/
+│   │   ├── database/               # Sequelize connection
+│   │   ├── middleware/             # Request authentication
+│   │   ├── models/                 # Sequelize models and associations
+│   │   ├── modules/                # API routes grouped by feature
+│   │   ├── utils/                  # IDs, serialization, image storage
+│   │   ├── app.js                  # Express app and API mounting
+│   │   └── server.js               # Database connection and HTTP startup
+│   ├── uploads/                    # Local user uploads (ignored by Git)
+│   └── index.js                    # Backend entry point
+├── .gitignore
+└── package.json                    # Commands for the full project
+```
 
-- **User Authentication** - Secure registration and login system
-- **Meme Creation Studio** - Upload images or use templates to create memes
-- **AI-Powered Captions** - Generate captions for your memes using AI
-- **Social Interactions** - Upvote, downvote, and comment on memes
-- **Personalized Dashboard** - Track your meme performance and statistics
-- **Leaderboard System** - Compete with other creators for top spots
-- **Achievement Badges** - Earn badges for various accomplishments
-- **Responsive Design** - Fully responsive UI that works on all devices
-- **Dark Mode Support** - Toggle between light and dark themes
+Client code lives in its feature folder. Shared UI and infrastructure live in `client/src/shared`. Backend route handlers are grouped in `server/src/modules`; database models and shared middleware stay in their own folders.
 
-## 🛠️ Tech Stack
+## Requirements
 
-### Frontend
-- React.js with Vite
-- React Router for navigation
-- Tailwind CSS for styling
-- Framer Motion for animations
-- Recharts for data visualization
-- Lucide React for icons
-- react-oauth/google (Google OAuth client)
+- Node.js 20.19+ or 22.12+
+- MySQL 8.x
 
-### Backend
-- Node.js with Express
-- MongoDB for database
-- Mongoose for object modeling
-- JWT for authentication
-- Cloudinary for image storage
-- Rate limiting, input validation, and basic protections (CORS, helmet)
-- RESTful API architecture
-- Google Oauth for login
+## Local setup
 
-## 🚀 Installation and Setup
+1. Install each app's dependencies:
 
-### Prerequisites
-- Node.js (v14 or higher)
-- MongoDB (local or Atlas)
-- Cloudinary account (for image uploads)
-- Google Cloud Console project for OAuth credentials (OAuth 2.0 Client ID)
-
-### Frontend Setup
-
-1. Clone the repository:
    ```bash
-   git clone https://github.com/yourusername/memehub.git
-   cd memehub
-2. install client deps
-   cd ../client
-   npm install
-   cd client
+   npm install --prefix client
+   npm install --prefix server
+   ```
+
+2. Create the server environment file and set your local database URL and a long random JWT secret:
+
+   ```bash
+   cp server/.env.example server/.env
+   ```
+
+3. Run the database migrations:
+
+   ```bash
+   npm run db:migrate
+   ```
+
+4. Optionally copy `client/.env.example` to `client/.env` and add the Google OAuth client ID. The API URL defaults to `http://localhost:5001`.
+
+5. Start the frontend and backend together:
+
+   ```bash
    npm run dev
+   ```
 
-### Backend Setup
+   The client runs at `http://localhost:5173`; the API runs at `http://localhost:5001`.
 
-3. install server deps
-   cd ../server
-   npm install
-   cd server
-   npm run dev
+To start one side only, use `npm run dev:client` or `npm run dev:server`. To build the client, use `npm run build`.
 
-###🧑‍💻 Contribute
+## Optional integrations
 
-Fork the repo → create a feature branch → open a PR.
-
-Keep PRs small and focused; add unit/integration tests where possible.
-
-###🧾 License
-
-MIT License — feel free to reuse and adapt.
-
+- Google sign-in uses `GOOGLE_CLIENT_ID` in `server/.env` and `VITE_GOOGLE_CLIENT_ID` in `client/.env`.
+- Password reset emails use the Brevo SMTP settings in `server/.env.example`.
+- User uploads are stored locally under `server/uploads` in development.

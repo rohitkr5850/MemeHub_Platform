@@ -1,0 +1,349 @@
+import express from 'express';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { createHash, randomBytes } from 'node:crypto';
+import nodemailer from 'nodemailer';
+import { Op } from 'sequelize';
+import { OAuth2Client } from 'google-auth-library';
+import { User, UserBadge, Vote, PasswordResetToken } from '../../models/index.js';
+import { sequelize } from '../../database/connection.js';
+import { toUser } from '../../utils/serializers.js';
+
+const router = express.Router();
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const passwordResetWindowMs = 15 * 60 * 1000;
+const resetRequestsByIp = new Map();
+
+function isResetRequestRateLimited(ip) {
+  const now = Date.now();
+  if (resetRequestsByIp.size > 256) {
+    for (const [key, bucket] of resetRequestsByIp) {
+      if (now - bucket.startedAt >= passwordResetWindowMs) resetRequestsByIp.delete(key);
+    }
+  }
+  const current = resetRequestsByIp.get(ip);
+  if (!current || now - current.startedAt >= passwordResetWindowMs) {
+    resetRequestsByIp.set(ip, { startedAt: now, count: 1 });
+    return false;
+  }
+
+  current.count += 1;
+  return current.count > 5;
+}
+
+function getPasswordResetMailer() {
+  const { BREVO_SMTP_HOST, BREVO_SMTP_PORT, BREVO_SMTP_LOGIN, BREVO_SMTP_KEY } = process.env;
+  const sender = process.env.BREVO_SENDER_EMAIL;
+  const hasPlaceholder = [BREVO_SMTP_LOGIN, BREVO_SMTP_KEY, sender]
+    .some((value) => !value || /^(PASTE_|your-)/i.test(value));
+  if (hasPlaceholder) return null;
+
+  const port = Number(BREVO_SMTP_PORT || 587);
+  return {
+    sender,
+    transporter: nodemailer.createTransport({
+      host: BREVO_SMTP_HOST || 'smtp-relay.brevo.com',
+      port,
+      secure: port === 465,
+      requireTLS: port !== 465,
+      auth: { user: BREVO_SMTP_LOGIN, pass: BREVO_SMTP_KEY },
+    }),
+  };
+}
+
+function makeToken(user) {
+  return jwt.sign(
+    { userId: user.id, email: user.email, username: user.username },
+    process.env.JWT_SECRET,
+    { expiresIn: '7d' }
+  );
+}
+
+async function publicUser(user) {
+  const [badges, votes] = await Promise.all([
+    UserBadge.findAll({ where: { userId: user.id }, attributes: ['badge'] }),
+    Vote.findAll({ where: { userId: user.id }, attributes: ['memeId', 'voteType'] }),
+  ]);
+  return toUser(user, {
+    badges: badges.map((entry) => entry.badge),
+    upvotedMemes: votes.filter((vote) => vote.voteType === 'up').map((vote) => String(vote.memeId)),
+    downvotedMemes: votes.filter((vote) => vote.voteType === 'down').map((vote) => String(vote.memeId)),
+  });
+}
+
+router.post('/register', async (req, res) => {
+  try {
+    const username = String(req.body.username || '');
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+
+    if (!/^[a-zA-Z0-9_]{6,30}$/.test(username)) {
+      return res.status(400).json({ message: 'Username must be 6–30 letters, numbers, or underscores, with no spaces' });
+    }
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email)) {
+      return res.status(400).json({ message: 'Enter a valid email address' });
+    }
+    if (password.length < 8 || password.length > 128 || !password.trim()) {
+      return res.status(400).json({ message: 'Password must be 8–128 characters and cannot be blank' });
+    }
+
+    const existing = await User.findOne({ where: { email } });
+    if (existing) return res.status(400).json({ message: 'Email already in use' });
+    if (await User.findOne({ where: { username } })) {
+      return res.status(400).json({ message: 'Username already taken' });
+    }
+
+    const user = await User.create({ username, email, password: await bcrypt.hash(password, 12) });
+    return res.status(201).json({
+      message: 'User registered',
+      token: makeToken(user),
+      user: await publicUser(user),
+    });
+  } catch (error) {
+    console.error('Registration error:', error);
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      return res.status(400).json({ message: 'Email or username already in use' });
+    }
+    return res.status(500).json({ message: 'Server error during registration' });
+  }
+});
+
+router.post('/login', async (req, res) => {
+  try {
+    const identifier = String(req.body.identifier ?? req.body.email ?? '').trim();
+    const password = String(req.body.password || '');
+    if (!identifier || identifier.length > 320) {
+      return res.status(400).json({ message: 'Enter your email address or username' });
+    }
+
+    const isEmail = identifier.includes('@');
+    if (isEmail && (identifier.length > 254 || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(identifier))) {
+      return res.status(400).json({ message: 'Enter a valid email address or username' });
+    }
+    if (!isEmail && !/^[a-zA-Z0-9_]{3,30}$/.test(identifier)) {
+      return res.status(400).json({ message: 'Enter a valid email address or a 3–30 character username' });
+    }
+    if (!password) return res.status(400).json({ message: 'Enter your password' });
+    if (password.length > 128) return res.status(400).json({ message: 'Password can be up to 128 characters' });
+
+    const user = await User.findOne({ where: isEmail ? { email: identifier.toLowerCase() } : { username: identifier } });
+    if (!user?.password || !(await bcrypt.compare(password, user.password))) {
+      return res.status(400).json({ message: 'Invalid email or password' });
+    }
+    if (user.isBlocked) {
+      return res.status(403).json({
+        code: 'ACCOUNT_SUSPENDED',
+        message: 'Due to unusual activity, your account has been suspended.',
+      });
+    }
+    if (!user.isActive) {
+      return res.status(403).json({ code: 'ACCOUNT_INACTIVE', message: 'This account is currently inactive.' });
+    }
+    return res.json({ message: 'Login successful', token: makeToken(user), user: await publicUser(user) });
+  } catch (error) {
+    console.error('Login error:', error);
+    return res.status(500).json({ message: 'Server error during login' });
+  }
+});
+
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email)) {
+      return res.status(400).json({ message: 'Enter a valid email address' });
+    }
+    if (isResetRequestRateLimited(req.ip || 'unknown')) {
+      return res.status(429).json({ message: 'Too many reset requests. Please try again in 15 minutes.' });
+    }
+
+    const user = await User.findOne({ where: { email } });
+    if (!user) {
+      return res.status(404).json({ message: 'No account with this email address.' });
+    }
+
+    const mailer = getPasswordResetMailer();
+    if (!mailer) {
+      return res.status(503).json({ message: 'Password reset email is not configured yet. Please try again later.' });
+    }
+
+    const token = randomBytes(32).toString('hex');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    await PasswordResetToken.destroy({ where: { userId: user.id } });
+    await PasswordResetToken.create({
+      userId: user.id,
+      tokenHash,
+      expiresAt: new Date(Date.now() + passwordResetWindowMs),
+    });
+
+    const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    const resetUrl = `${clientUrl}/reset-password?token=${encodeURIComponent(token)}`;
+    try {
+      await mailer.transporter.sendMail({
+        from: { name: 'MemeHub', address: mailer.sender },
+        to: user.email,
+        subject: 'Reset your MemeHub password',
+        text: [
+          'MemeHub · Your meme community',
+          '────────────────────────────',
+          '',
+          'Reset your password',
+          '',
+          'We received a request to change the password for your MemeHub account.',
+          'Use the “Set a new password” button in this email within 15 minutes. The button can only be used once.',
+          '',
+          'If you did not request this, ignore this email. Your password will remain unchanged.',
+          '',
+          'Made for meme people.',
+        ].join('\n'),
+        html: `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reset your MemeHub password</title>
+  </head>
+  <body style="margin:0;padding:0;background:#f5f5f4;font-family:Arial,Helvetica,sans-serif;color:#18181b;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">Reset your MemeHub password. This button expires in 15 minutes.</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f5f5f4;padding:36px 12px;">
+      <tr><td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background:#ffffff;border:1px solid #e7e5e4;border-top:4px solid #f97316;border-radius:18px;overflow:hidden;">
+          <tr><td style="padding:24px 30px 21px;border-bottom:1px solid #f1f0ee;">
+            <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
+              <td width="44" height="44" align="center" valign="middle" style="width:44px;height:44px;border-radius:15px;background-color:#f97316;background-image:linear-gradient(135deg,#fb923c 0%,#ea580c 100%);">
+                <svg xmlns="http://www.w3.org/2000/svg" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;margin:auto;">
+                  <circle cx="12" cy="12" r="10"/><path d="M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>
+                </svg>
+              </td>
+              <td style="padding-left:12px;vertical-align:middle;">
+                <div style="font-size:21px;line-height:1.15;font-weight:700;letter-spacing:-0.5px;color:#18181b;">Meme<span style="color:#f97316;">Hub</span></div>
+                <div style="margin-top:4px;font-size:9px;line-height:1.2;font-weight:700;letter-spacing:1.7px;text-transform:uppercase;color:#78716c;">Your meme community</div>
+              </td>
+            </tr></table>
+          </td></tr>
+          <tr><td style="padding:34px 30px 12px;">
+            <p style="margin:0 0 10px;color:#ea580c;font-size:11px;font-weight:700;letter-spacing:1.7px;">ACCOUNT SECURITY</p>
+            <h1 style="margin:0;font-size:28px;line-height:1.25;letter-spacing:-0.7px;color:#1c1917;">Reset your password</h1>
+            <p style="margin:15px 0 0;font-size:15px;line-height:1.7;color:#57534e;">We received a request to change the password for your MemeHub account. Use the button below to set a new one.</p>
+          </td></tr>
+          <tr><td align="left" style="padding:24px 30px 12px;">
+            <a href="${resetUrl}" style="display:inline-block;border-radius:10px;background:#f97316;padding:14px 22px;color:#ffffff;text-decoration:none;font-size:15px;line-height:20px;font-weight:700;">Set a new password</a>
+          </td></tr>
+          <tr><td style="padding:9px 30px 0;">
+            <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
+              <td width="7" valign="top" style="width:7px;padding-top:7px;"><div style="width:6px;height:6px;border-radius:50%;background:#f97316;"></div></td>
+              <td style="padding-left:8px;font-size:13px;line-height:1.65;color:#78716c;">For your security, this button expires in <strong style="color:#44403c;">15 minutes</strong> and can only be used once.</td>
+            </tr></table>
+          </td></tr>
+          <tr><td style="padding:23px 30px 27px;">
+            <p style="margin:0;border-top:1px solid #f1f0ee;padding-top:19px;font-size:13px;line-height:1.65;color:#78716c;">Didn’t request a password reset? Ignore this email. Your password will remain unchanged.</p>
+          </td></tr>
+        </table>
+        <p style="margin:17px 0 0;font-size:12px;line-height:1.5;color:#a8a29e;">Made for meme people.</p>
+      </td></tr>
+    </table>
+  </body>
+</html>`,
+      });
+    } catch {
+      await PasswordResetToken.destroy({ where: { tokenHash } });
+      console.error('Password reset email could not be sent. Check Brevo SMTP configuration.');
+      return res.status(502).json({ message: 'Could not send the reset email right now. Please try again later.' });
+    }
+
+    return res.json({ message: 'Password reset link sent to your email address.' });
+  } catch (error) {
+    console.error('Forgot-password request failed:', error.message);
+    return res.status(500).json({ message: 'Could not process the password reset request.' });
+  }
+});
+
+router.post('/reset-password', async (req, res) => {
+  try {
+    const token = String(req.body.token || '');
+    const password = String(req.body.password || '');
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      return res.status(400).json({ message: 'This reset link is invalid or has expired. Request a new one.' });
+    }
+    if (password.length < 8 || password.length > 128 || !password.trim()) {
+      return res.status(400).json({ message: 'Password must be 8–128 characters and cannot be blank.' });
+    }
+
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const hashedPassword = await bcrypt.hash(password, 12);
+    const result = await sequelize.transaction(async (transaction) => {
+      const resetToken = await PasswordResetToken.findOne({
+        where: { tokenHash, expiresAt: { [Op.gt]: new Date() } },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!resetToken) return false;
+
+      const user = await User.findByPk(resetToken.userId, { transaction });
+      if (!user) return false;
+      await user.update({ password: hashedPassword }, { transaction });
+      await PasswordResetToken.destroy({ where: { userId: user.id }, transaction });
+      return true;
+    });
+
+    if (!result) {
+      return res.status(400).json({ message: 'This reset link is invalid or has expired. Request a new one.' });
+    }
+    return res.json({ message: 'Password updated. You can now sign in with your new password.' });
+  } catch (error) {
+    console.error('Password reset failed:', error.message);
+    return res.status(500).json({ message: 'Could not reset the password. Please try again.' });
+  }
+});
+
+router.post('/google', async (req, res) => {
+  if (!process.env.GOOGLE_CLIENT_ID) {
+    return res.status(503).json({ message: 'Google login is not configured' });
+  }
+  try {
+    const idToken = req.body.token || req.body.credential;
+    const ticket = await googleClient.verifyIdToken({ idToken, audience: process.env.GOOGLE_CLIENT_ID });
+    const payload = ticket.getPayload();
+    if (!payload?.email || !payload.email_verified) {
+      return res.status(400).json({ message: 'Google account email is not verified' });
+    }
+
+    const email = payload.email.toLowerCase();
+    let user = await User.findOne({ where: { googleId: payload.sub } });
+    if (!user) user = await User.findOne({ where: { email } });
+    if (!user) {
+      const cleanedName = (payload.name || email.split('@')[0]).replace(/[^a-zA-Z0-9_]/g, '').slice(0, 30) || 'memeuser';
+      const rootName = cleanedName.length >= 6 ? cleanedName : `${cleanedName}memehub`.slice(0, 30);
+      let username = rootName;
+      let suffix = 1;
+      while (await User.findOne({ where: { username } })) {
+        username = `${rootName.slice(0, 30 - String(suffix).length)}${suffix++}`;
+      }
+      user = await User.create({
+        googleId: payload.sub,
+        username,
+        email,
+        profilePicture: payload.picture || '',
+      });
+    }
+
+    if (user.isBlocked) {
+      return res.status(403).json({
+        code: 'ACCOUNT_SUSPENDED',
+        message: 'Due to unusual activity, your account has been suspended.',
+      });
+    }
+    if (!user.isActive) {
+      return res.status(403).json({ code: 'ACCOUNT_INACTIVE', message: 'This account is currently inactive.' });
+    }
+    if (!user.googleId) {
+      await user.update({ googleId: payload.sub, profilePicture: user.profilePicture || payload.picture || '' });
+    }
+
+    return res.json({ message: 'Google login successful', token: makeToken(user), user: await publicUser(user) });
+  } catch (error) {
+    console.error('Google login error:', error);
+    return res.status(400).json({ message: 'Google login failed' });
+  }
+});
+
+export default router;
