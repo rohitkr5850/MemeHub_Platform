@@ -10,16 +10,31 @@ import userRoutes from './modules/users/users.routes.js';
 
 const app = express();
 
+const allowedOrigins = new Set([
+  'http://localhost:5173',
+  'https://memehubplatform-client.vercel.app',
+  ...(process.env.CLIENT_URL || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      try {
+        return new URL(value).origin;
+      } catch {
+        return value.replace(/\/$/, '');
+      }
+    }),
+]);
+
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use('/uploads', express.static(uploadsDir, { maxAge: '7d', immutable: true }));
 
 app.use(
   cors({
-    origin: [
-      'http://localhost:5173',
-      'https://meme-hub-platform-zorq.vercel.app',
-    ],
+    origin(origin, callback) {
+      callback(null, !origin || allowedOrigins.has(origin));
+    },
     credentials: true,
   })
 );
