@@ -1,5 +1,19 @@
 const asPlain = (record) => (record?.get ? record.get({ plain: true }) : record);
 
+function resolveMediaUrl(value) {
+  if (typeof value !== 'string' || !value) return value;
+  try {
+    const url = new URL(value);
+    if (!['localhost', '127.0.0.1', '0.0.0.0'].includes(url.hostname) || !url.pathname.startsWith('/uploads/')) {
+      return value;
+    }
+    const publicBase = (process.env.SERVER_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+    return publicBase ? `${publicBase}${url.pathname}${url.search}${url.hash}` : value;
+  } catch {
+    return value;
+  }
+}
+
 export function toUser(record, extras = {}) {
   if (!record) return null;
   const user = asPlain(record);
@@ -12,7 +26,7 @@ export function toUser(record, extras = {}) {
   return {
     ...publicUser,
     _id: String(user.id),
-    profilePicture: user.profilePicture ?? '',
+    profilePicture: resolveMediaUrl(user.profilePicture ?? ''),
     badges,
     upvotedMemes,
     downvotedMemes,
@@ -25,6 +39,7 @@ export function toMeme(record) {
   const { creatorId, tags = [], comments = [], uniqueViews, views, ...rest } = meme;
   return {
     ...rest,
+    imageUrl: resolveMediaUrl(meme.imageUrl),
     // `views` is the public field; the legacy per-request counter is no longer used.
     views: Number(uniqueViews ?? views ?? 0),
     _id: String(meme.id),

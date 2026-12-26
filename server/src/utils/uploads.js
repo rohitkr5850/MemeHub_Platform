@@ -26,7 +26,9 @@ export async function storeImageData(data, prefix = 'image') {
   await mkdir(uploadsDir, { recursive: true });
   const filename = `${prefix}-${randomUUID()}.${imageTypes[mimeType]}`;
   await writeFile(path.join(uploadsDir, filename), bytes, { flag: 'wx' });
-  const serverUrl = process.env.SERVER_URL || `http://localhost:${process.env.PORT || 5001}`;
+  const serverUrl = process.env.SERVER_URL
+    || process.env.RENDER_EXTERNAL_URL
+    || `http://localhost:${process.env.PORT || 5001}`;
   return `${serverUrl.replace(/\/$/, '')}/uploads/${filename}`;
 }
 
