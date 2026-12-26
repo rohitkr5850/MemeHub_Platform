@@ -11,7 +11,7 @@ sequelize
   .authenticate()
   .then(() => {
     console.log('Connected to MySQL');
-    app.listen(port, () => console.log(`Server running on port ${port}`));
+    app.listen(port, '0.0.0.0', () => console.log(`Server running on port ${port}`));
   })
   .catch((error) => {
     console.error('MySQL connection failed:', error.message);
