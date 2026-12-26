@@ -9,8 +9,13 @@ module.exports = {
     use_env_variable: 'DATABASE_URL',
     dialect: 'mysql',
     logging: false,
-    dialectOptions: process.env.MYSQL_SERVER_PUBLIC_KEY_PATH
-      ? { serverPublicKey: fs.readFileSync(process.env.MYSQL_SERVER_PUBLIC_KEY_PATH, 'utf8') }
-      : {},
+    dialectOptions: {
+      ...(process.env.DATABASE_SSL === 'true'
+        ? { ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true } }
+        : {}),
+      ...(process.env.MYSQL_SERVER_PUBLIC_KEY_PATH
+        ? { serverPublicKey: fs.readFileSync(process.env.MYSQL_SERVER_PUBLIC_KEY_PATH, 'utf8') }
+        : {}),
+    },
   },
 };
