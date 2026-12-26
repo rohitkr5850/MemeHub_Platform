@@ -28,7 +28,7 @@ const GoogleAuthButton = ({ onSuccess, onError, text }) => {
         onSuccess={onSuccess}
         onError={onError}
         theme="outline"
-        size="large"
+        size="medium"
         text={text}
         shape="rectangular"
         logo_alignment="left"
