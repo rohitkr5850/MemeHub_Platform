@@ -2,7 +2,6 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { createHash, randomBytes } from 'node:crypto';
-import nodemailer from 'nodemailer';
 import { Op } from 'sequelize';
 import { OAuth2Client } from 'google-auth-library';
 import { User, UserBadge, Vote, PasswordResetToken } from '../../models/index.js';
@@ -55,26 +54,43 @@ function isResetRequestRateLimited(ip) {
 }
 
 function getPasswordResetMailer() {
-  const { BREVO_SMTP_HOST, BREVO_SMTP_PORT, BREVO_SMTP_LOGIN, BREVO_SMTP_KEY } = process.env;
-  const sender = process.env.BREVO_SENDER_EMAIL;
-  const hasPlaceholder = [BREVO_SMTP_LOGIN, BREVO_SMTP_KEY, sender]
+  const apiKey = process.env.BREVO_API_KEY?.trim();
+  const sender = process.env.BREVO_SENDER_EMAIL?.trim();
+  const hasPlaceholder = [apiKey, sender]
     .some((value) => !value || /^(PASTE_|your-)/i.test(value));
   if (hasPlaceholder) return null;
 
-  const port = Number(BREVO_SMTP_PORT || 587);
-  return {
-    sender,
-    transporter: nodemailer.createTransport({
-      host: BREVO_SMTP_HOST || 'smtp-relay.brevo.com',
-      port,
-      secure: port === 465,
-      requireTLS: port !== 465,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 20_000,
-      auth: { user: BREVO_SMTP_LOGIN, pass: BREVO_SMTP_KEY },
+  return { apiKey, sender };
+}
+
+async function sendPasswordResetEmail(mailer, message) {
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'api-key': mailer.apiKey,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      sender: { name: 'MemeHub', email: mailer.sender },
+      to: [{ email: message.to }],
+      subject: message.subject,
+      htmlContent: message.html,
+      textContent: message.text,
     }),
-  };
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(result?.message || `Brevo API returned HTTP ${response.status}`);
+    error.code = result?.code || `BREVO_HTTP_${response.status}`;
+    error.command = 'HTTPS';
+    error.responseCode = response.status;
+    throw error;
+  }
+
+  return result;
 }
 
 function makeToken(user) {
@@ -277,8 +293,7 @@ router.post('/forgot-password', async (req, res) => {
     const escapedEmailLogoUrl = emailLogoUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
     const emailLogoMarkup = `<img src="${escapedEmailLogoUrl}" width="44" height="44" alt="MemeHub" style="display:block;width:44px;height:44px;border:0;border-radius:15px;">`;
     try {
-      await mailer.transporter.sendMail({
-        from: { name: 'MemeHub', address: mailer.sender },
+      await sendPasswordResetEmail(mailer, {
         to: user.email,
         subject: 'Your MemeHub password reset link',
         text: [
