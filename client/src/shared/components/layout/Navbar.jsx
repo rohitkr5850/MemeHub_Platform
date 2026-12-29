@@ -309,6 +309,30 @@ function Navbar() {
     };
   }, [isMobileOpen]);
 
+  useEffect(() => {
+    if (!isMobileOpen) return undefined;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousBodyOverscroll = document.body.style.overscrollBehavior;
+    const previousDocumentOverflow = document.documentElement.style.overflow;
+
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    document.documentElement.style.overflow = 'hidden';
+
+    const preventBackgroundTouchScroll = (event) => {
+      if (!mobilePanelRef.current?.contains(event.target)) event.preventDefault();
+    };
+    document.addEventListener('touchmove', preventBackgroundTouchScroll, { passive: false });
+
+    return () => {
+      document.removeEventListener('touchmove', preventBackgroundTouchScroll);
+      document.body.style.overflow = previousBodyOverflow;
+      document.body.style.overscrollBehavior = previousBodyOverscroll;
+      document.documentElement.style.overflow = previousDocumentOverflow;
+    };
+  }, [isMobileOpen]);
+
   const toggleTheme = () => setIsDarkMode((dark) => !dark);
   const handleLogout = () => {
     logout();
@@ -383,7 +407,7 @@ function Navbar() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="absolute inset-x-0 top-full z-30 border-b border-base-300 bg-base-100/95 px-4 pb-4 pt-3 shadow-xl shadow-black/10 backdrop-blur-xl sm:px-6 lg:hidden"
+            className="absolute inset-x-0 top-full z-30 max-h-[calc(100dvh-4.25rem)] overflow-y-auto overscroll-contain border-b border-base-300 bg-base-100/95 px-4 pb-4 pt-3 shadow-xl shadow-black/10 backdrop-blur-xl sm:max-h-[calc(100dvh-4.75rem)] sm:px-6 lg:hidden"
           >
             <div className="mx-auto max-w-7xl">
               <NavigationLinks
