@@ -33,6 +33,7 @@ const GoogleAuthButton = ({ onSuccess, onError, text }) => {
         shape="rectangular"
         logo_alignment="left"
         width={String(width)}
+        containerProps={{ style: { colorScheme: "light" } }}
       />
     </div>
   );
