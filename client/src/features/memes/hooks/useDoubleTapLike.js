@@ -4,11 +4,25 @@ const doubleTapDelayMs = 280;
 
 const useDoubleTapLike = ({ enabled = true, onDoubleTap, onSingleTap } = {}) => {
   const pendingTapRef = useRef(null);
-  const pointerTypeRef = useRef('mouse');
+  const lastTouchTapAtRef = useRef(0);
 
-  const handlePointerDownCapture = useCallback((event) => {
-    pointerTypeRef.current = event.pointerType || 'mouse';
-  }, []);
+  const handlePointerUpCapture = useCallback((event) => {
+    if (!enabled || event.pointerType !== 'touch') return;
+
+    const now = performance.now();
+    if (lastTouchTapAtRef.current && now - lastTouchTapAtRef.current <= doubleTapDelayMs) {
+      lastTouchTapAtRef.current = 0;
+      if (typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(60);
+        } catch {
+          // Vibration is optional and may be blocked by the browser.
+        }
+      }
+    } else {
+      lastTouchTapAtRef.current = now;
+    }
+  }, [enabled]);
 
   const handleClickCapture = useCallback((event) => {
     if (!enabled || event.detail === 0 || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -19,14 +33,6 @@ const useDoubleTapLike = ({ enabled = true, onDoubleTap, onSingleTap } = {}) => 
       event.preventDefault();
       event.stopPropagation();
       onDoubleTap?.();
-
-      if (pointerTypeRef.current === 'touch' && typeof navigator.vibrate === 'function') {
-        try {
-          navigator.vibrate(35);
-        } catch {
-          // Vibration is optional and may be blocked by the browser.
-        }
-      }
       return;
     }
 
@@ -45,7 +51,7 @@ const useDoubleTapLike = ({ enabled = true, onDoubleTap, onSingleTap } = {}) => 
   }, []);
 
   return {
-    onPointerDownCapture: handlePointerDownCapture,
+    onPointerUpCapture: handlePointerUpCapture,
     onClickCapture: handleClickCapture,
   };
 };
