@@ -11,6 +11,9 @@ import { toUser } from '../../utils/serializers.js';
 const router = express.Router();
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 const passwordResetWindowMs = 15 * 60 * 1000;
+const passwordResetEmailWindowMs = 24 * 60 * 60 * 1000;
+const passwordResetEmailLimit = 4;
+const passwordResetAcceptedMessage = 'Password reset link has been sent to your registered email ID.';
 const resetRequestsByIp = new Map();
 const availabilityWindowMs = 60 * 1000;
 const availabilityRequestsByIp = new Map();
@@ -51,6 +54,55 @@ function isResetRequestRateLimited(ip) {
 
   current.count += 1;
   return current.count > 5;
+}
+
+async function reservePasswordResetEmail(userId) {
+  const now = new Date();
+  return sequelize.transaction(async (transaction) => {
+    const user = await User.findByPk(userId, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!user) return { allowed: false };
+
+    const storedWindowStart = user.passwordResetWindowStartedAt
+      ? new Date(user.passwordResetWindowStartedAt)
+      : null;
+    const isNewWindow = !storedWindowStart
+      || now.getTime() - storedWindowStart.getTime() >= passwordResetEmailWindowMs;
+    const windowStartedAt = isNewWindow ? now : storedWindowStart;
+    const sentCount = isNewWindow ? 0 : Number(user.passwordResetSentCount || 0);
+
+    if (sentCount >= passwordResetEmailLimit) {
+      return { allowed: false, retryAt: new Date(windowStartedAt.getTime() + passwordResetEmailWindowMs) };
+    }
+
+    await user.update({
+      passwordResetSentCount: sentCount + 1,
+      passwordResetWindowStartedAt: windowStartedAt,
+    }, { transaction });
+
+    return { allowed: true, windowStartedAt };
+  });
+}
+
+async function releasePasswordResetEmailReservation(userId, windowStartedAt) {
+  await sequelize.transaction(async (transaction) => {
+    const user = await User.findByPk(userId, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!user || !user.passwordResetWindowStartedAt) return;
+
+    const currentWindowStart = new Date(user.passwordResetWindowStartedAt).getTime();
+    if (currentWindowStart !== windowStartedAt.getTime()) return;
+
+    const nextSentCount = Math.max(0, Number(user.passwordResetSentCount || 0) - 1);
+    await user.update({
+      passwordResetSentCount: nextSentCount,
+      passwordResetWindowStartedAt: nextSentCount === 0 ? null : user.passwordResetWindowStartedAt,
+    }, { transaction });
+  });
 }
 
 function getPasswordResetMailer() {
@@ -260,17 +312,33 @@ router.post('/login', async (req, res) => {
 
 router.post('/forgot-password', async (req, res) => {
   try {
-    const email = String(req.body.email || '').trim().toLowerCase();
-    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email)) {
-      return res.status(400).json({ message: 'Enter a valid email address' });
-    }
-    if (isResetRequestRateLimited(req.ip || 'unknown')) {
-      return res.status(429).json({ message: 'Too many reset requests. Please try again in 15 minutes.' });
+    const body = req.body || {};
+    const providedIdentifiers = [
+      ['identifier', body.identifier],
+      ['email', body.email],
+      ['username', body.username],
+    ].filter(([, value]) => value !== undefined && value !== null && String(value).trim());
+
+    if (providedIdentifiers.length !== 1) {
+      return res.status(400).json({
+        message: providedIdentifiers.length > 1
+          ? 'Enter either an email address or a username, not both.'
+          : 'Enter an email address or a username.',
+      });
     }
 
-    const user = await User.findOne({ where: { email } });
-    if (!user) {
-      return res.status(404).json({ message: 'No account with this email address.' });
+    const [identifierField, rawIdentifier] = providedIdentifiers[0];
+    const identifier = String(rawIdentifier).trim();
+    const isEmail = identifierField === 'email' || (identifierField === 'identifier' && identifier.includes('@'));
+    if (isEmail && (identifier.length > 254 || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(identifier))) {
+      return res.status(400).json({ message: 'Enter a valid email address.' });
+    }
+    if (!isEmail && !/^[a-zA-Z0-9_]{6,30}$/.test(identifier)) {
+      return res.status(400).json({ message: 'Use a valid 6–30 character username with letters, numbers, or underscores.' });
+    }
+
+    if (isResetRequestRateLimited(req.ip || 'unknown')) {
+      return res.status(429).json({ message: 'Too many reset requests. Please try again in 15 minutes.' });
     }
 
     const mailer = getPasswordResetMailer();
@@ -278,14 +346,18 @@ router.post('/forgot-password', async (req, res) => {
       return res.status(503).json({ message: 'Password reset email is not configured yet. Please try again later.' });
     }
 
+    const user = await User.findOne({
+      where: isEmail ? { email: identifier.toLowerCase() } : { username: identifier },
+    });
+    if (!user) return res.json({ message: passwordResetAcceptedMessage });
+
+    const reservation = await reservePasswordResetEmail(user.id);
+    if (!reservation.allowed) {
+      return res.status(429).json({ message: 'Attempt limit exceeded. Try again after 24 hours.' });
+    }
+
     const token = randomBytes(32).toString('hex');
     const tokenHash = createHash('sha256').update(token).digest('hex');
-    await PasswordResetToken.destroy({ where: { userId: user.id } });
-    await PasswordResetToken.create({
-      userId: user.id,
-      tokenHash,
-      expiresAt: new Date(Date.now() + passwordResetWindowMs),
-    });
 
     const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
     const resetUrl = `${clientUrl}/reset-password?token=${encodeURIComponent(token)}`;
@@ -293,6 +365,11 @@ router.post('/forgot-password', async (req, res) => {
     const escapedEmailLogoUrl = emailLogoUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
     const emailLogoMarkup = `<img src="${escapedEmailLogoUrl}" width="44" height="44" alt="MemeHub" style="display:block;width:44px;height:44px;border:0;border-radius:15px;">`;
     try {
+      await PasswordResetToken.create({
+        userId: user.id,
+        tokenHash,
+        expiresAt: new Date(Date.now() + passwordResetWindowMs),
+      });
       await sendPasswordResetEmail(mailer, {
         to: user.email,
         subject: 'Your MemeHub password reset link',
@@ -357,7 +434,10 @@ router.post('/forgot-password', async (req, res) => {
 </html>`,
       });
     } catch (error) {
-      await PasswordResetToken.destroy({ where: { tokenHash } });
+      await PasswordResetToken.destroy({ where: { tokenHash } }).catch(() => {});
+      await releasePasswordResetEmailReservation(user.id, reservation.windowStartedAt).catch((releaseError) => {
+        console.error('Could not release password reset request slot:', releaseError.message);
+      });
       console.error('Password reset email send failed:', {
         code: error?.code,
         command: error?.command,
@@ -367,7 +447,13 @@ router.post('/forgot-password', async (req, res) => {
       return res.status(502).json({ message: 'Could not send the reset email right now. Please try again later.' });
     }
 
-    return res.json({ message: 'Password reset link sent to your email address.' });
+    await PasswordResetToken.destroy({
+      where: { userId: user.id, tokenHash: { [Op.ne]: tokenHash } },
+    }).catch((error) => {
+      console.error('Could not invalidate older password reset tokens:', error.message);
+    });
+
+    return res.json({ message: passwordResetAcceptedMessage });
   } catch (error) {
     console.error('Forgot-password request failed:', error.message);
     return res.status(500).json({ message: 'Could not process the password reset request.' });

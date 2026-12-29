@@ -36,6 +36,17 @@ const User = sequelize.define(
       type: DataTypes.STRING(255),
       allowNull: true,
     },
+    passwordResetSentCount: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
+      defaultValue: 0,
+      field: 'password_reset_sent_count',
+    },
+    passwordResetWindowStartedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      field: 'password_reset_window_started_at',
+    },
     profilePicture: {
       type: DataTypes.TEXT,
       allowNull: false,

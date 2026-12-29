@@ -21,7 +21,14 @@ export function toUser(record, extras = {}) {
   const upvotedMemes = extras.upvotedMemes ?? user.votes?.filter((vote) => vote.voteType === 'up').map((vote) => String(vote.memeId)) ?? [];
   const downvotedMemes = extras.downvotedMemes ?? user.votes?.filter((vote) => vote.voteType === 'down').map((vote) => String(vote.memeId)) ?? [];
 
-  const { password, userBadges, votes, ...publicUser } = user;
+  const {
+    password,
+    passwordResetSentCount,
+    passwordResetWindowStartedAt,
+    userBadges,
+    votes,
+    ...publicUser
+  } = user;
   delete publicUser.isBlocked;
   return {
     ...publicUser,
