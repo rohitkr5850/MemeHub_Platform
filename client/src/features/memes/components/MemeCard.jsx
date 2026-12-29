@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import AccessTimeRounded from "@mui/icons-material/AccessTimeRounded";
 import BookmarkBorderRounded from "@mui/icons-material/BookmarkBorderRounded";
@@ -12,6 +12,7 @@ import ShareRounded from "@mui/icons-material/ShareRounded";
 import VisibilityRounded from "@mui/icons-material/VisibilityRounded";
 
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import useDoubleTapLike from "@/features/memes/hooks/useDoubleTapLike";
 import useMemeView from "@/features/memes/hooks/useMemeView";
 import { useToast } from "@/shared/hooks/useToast";
 import { setMemeVote } from "@/features/memes/services/memeService";
@@ -41,6 +42,7 @@ async function copyText(text) {
 
 const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction, compact = false, fitViewport = false }) => {
   const { user, isAuthenticated, updateMemeVote } = useAuth();
+  const navigate = useNavigate();
   const { showToast } = useToast();
   const [isVoting, setIsVoting] = useState(false);
   const [isLiked, setIsLiked] = useState(() => user?.upvotedMemes?.includes(String(meme._id)) ?? false);
@@ -99,6 +101,21 @@ const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction,
       setIsVoting(false);
     }
   };
+
+  const handleDoubleTapLike = () => {
+    if (!isAuthenticated || isVoting) return;
+    if (isLiked) {
+      setLikeBurstId((currentId) => currentId + 1);
+      return;
+    }
+    void handleLike();
+  };
+
+  const doubleTapLikeHandlers = useDoubleTapLike({
+    enabled: isAuthenticated && !onPublicAction,
+    onDoubleTap: handleDoubleTapLike,
+    onSingleTap: () => navigate(`/meme/${meme._id}`),
+  });
 
   const handleShare = async () => {
     const url = new URL(`/meme/${meme._id}`, window.location.origin).toString();
@@ -178,7 +195,7 @@ const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction,
               )}
             </div>
 
-            <div ref={viewTargetRef} className="relative mx-3 mb-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl bg-base-200 sm:mx-5">
+            <div ref={viewTargetRef} {...doubleTapLikeHandlers} className="relative mx-3 mb-3 flex min-h-0 flex-1 touch-manipulation items-center justify-center overflow-hidden rounded-2xl bg-base-200 sm:mx-5">
               {imageFailed ? (
                 <div className="flex flex-col items-center gap-2 text-base-content/45" role="img" aria-label={`${meme.title}: image unavailable`}>
                   <ImageNotSupportedRounded fontSize="large" aria-hidden="true" />
@@ -223,7 +240,7 @@ const MemeCard = ({ meme, onVote, isSaved = false, onToggleSave, onPublicAction,
               )}
             </div>
 
-            <div ref={viewTargetRef} className={`relative flex items-center justify-center overflow-hidden bg-base-200 ${compact ? "aspect-[4/3]" : "aspect-[16/10] max-h-[min(62vw,620px)]"}`}>
+            <div ref={viewTargetRef} {...doubleTapLikeHandlers} className={`relative flex touch-manipulation items-center justify-center overflow-hidden bg-base-200 ${compact ? "aspect-[4/3]" : "aspect-[16/10] max-h-[min(62vw,620px)]"}`}>
               {imageFailed ? (
                 <div className="flex flex-col items-center gap-2 text-base-content/45" role="img" aria-label={`${meme.title}: image unavailable`}>
                   <ImageNotSupportedRounded fontSize="large" aria-hidden="true" />

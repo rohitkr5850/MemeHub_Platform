@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import useDoubleTapLike from '@/features/memes/hooks/useDoubleTapLike';
 import useMemeView from '@/features/memes/hooks/useMemeView';
 import LoadingSpinner from '@/shared/components/ui/LoadingSpinner';
 import {
@@ -160,7 +161,22 @@ const MemeDetail = () => {
     }
   };
 
+  const handleDoubleTapLike = () => {
+    if (!isAuthenticated || isVoting) return;
+    if (isLiked) {
+      setLikeBurstId((currentId) => currentId + 1);
+      return;
+    }
+    void handleLike();
+  };
+
+  const doubleTapLikeHandlers = useDoubleTapLike({
+    enabled: isAuthenticated,
+    onDoubleTap: handleDoubleTapLike,
+  });
+
   const handleShare = async () => {
+    setInteractionMessage('');
     const url = window.location.href;
     const title = meme?.title || 'Check out this meme on MemeHub';
 
@@ -175,7 +191,6 @@ const MemeDetail = () => {
 
     try {
       await copyToClipboard(url);
-      setInteractionMessage('Meme link copied.');
     } catch {
       setInteractionMessage('Could not copy the link. Please copy it from your browser.');
     }
@@ -199,7 +214,6 @@ const MemeDetail = () => {
       await addComment(id, comment.trim());
       await refreshMeme();
       setComment('');
-      setCommentMessage({ type: 'success', text: 'Comment added.' });
     } catch {
       setCommentMessage({ type: 'error', text: 'Could not add your comment. Try again.' });
     } finally {
@@ -272,7 +286,7 @@ const MemeDetail = () => {
           )}
         </div>
 
-        <div ref={viewTargetRef} className="relative flex h-[38vh] min-h-[250px] max-h-[430px] items-center justify-center overflow-hidden sm:h-[48vh] sm:max-h-[560px] lg:h-auto lg:min-h-0 lg:max-h-none lg:flex-1">
+        <div ref={viewTargetRef} {...doubleTapLikeHandlers} className="relative flex h-[38vh] min-h-[250px] max-h-[430px] touch-manipulation items-center justify-center overflow-hidden sm:h-[48vh] sm:max-h-[560px] lg:h-auto lg:min-h-0 lg:max-h-none lg:flex-1">
           <img
             src={meme.imageUrl}
             alt={meme.title}
@@ -326,7 +340,7 @@ const MemeDetail = () => {
           <MessageSquare size={18} className="text-primary-500" />
         </div>
 
-        <div ref={commentsListRef} className="mt-3 flex min-h-[180px] flex-1 flex-col justify-end gap-3 overflow-y-auto pr-1 lg:min-h-0">
+        <div ref={commentsListRef} className="mt-3 flex min-h-[180px] max-h-[45dvh] flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pb-2 pr-1 sm:max-h-[50dvh] lg:max-h-none lg:min-h-0">
           {comments.length === 0 ? (
             <div className="m-auto flex flex-col items-center px-4 py-6 text-center">
               <span className="grid h-11 w-11 place-items-center rounded-2xl bg-primary-500/10 text-primary-500">
@@ -337,7 +351,7 @@ const MemeDetail = () => {
             </div>
           ) : (
             comments.map((item) => (
-              <article key={item._id} className="flex gap-2.5 rounded-2xl bg-base-200/60 p-3">
+              <article key={item._id} className="flex shrink-0 gap-2.5 rounded-2xl bg-base-200/60 p-3">
                 <Avatar src={item.user?.profilePicture} name={item.user?.username} size="h-8 w-8 text-xs" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -355,7 +369,7 @@ const MemeDetail = () => {
 
         <form onSubmit={handleCommentSubmit} className="-mx-4 shrink-0 border-t border-base-300 px-4 pb-4 pt-1.5 sm:-mx-5 sm:px-5 lg:-mx-5 lg:px-5">
           {commentMessage && (
-            <p className={`mb-2 text-xs font-medium ${commentMessage.type === 'error' ? 'text-red-600' : 'text-success'}`} role={commentMessage.type === 'error' ? 'alert' : 'status'}>
+            <p className="mb-2 text-xs font-medium text-red-600" role="alert">
               {commentMessage.text}
             </p>
           )}
