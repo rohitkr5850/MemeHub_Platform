@@ -544,7 +544,7 @@ const Home = () => {
                 <CloseRounded fontSize="small" aria-hidden="true" />
               </button>
               <div className="flex justify-center">
-                <BrandMark className="h-12 w-12 rounded-2xl" iconSize={26} />
+                <BrandMark className="h-12 w-12 rounded-2xl" />
               </div>
               <h2 id="public-feed-prompt-title" className="mt-4 pr-8 font-display text-2xl font-bold text-base-content">Keep the laughs coming</h2>
               <p id="public-feed-prompt-description" className="mt-2 text-sm leading-6 text-base-content/60">

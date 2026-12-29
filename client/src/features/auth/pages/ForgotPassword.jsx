@@ -7,30 +7,32 @@ import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
 import { requestPasswordReset } from '@/features/auth/services/passwordResetService';
 import AuthLayout from '@/features/auth/components/AuthLayout';
 import LoadingSpinner from '@/shared/components/ui/LoadingSpinner';
-import { useToast } from '@/shared/hooks/useToast';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
 
 const ForgotPassword = () => {
-  const { showToast } = useToast();
   const [email, setEmail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [emailError, setEmailError] = useState('');
+  const [formError, setFormError] = useState('');
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     const normalizedEmail = email.trim().toLowerCase();
     if (!EMAIL_PATTERN.test(normalizedEmail) || normalizedEmail.length > 254) {
-      showToast('Enter a valid email address.', 'warning');
+      setEmailError('Enter a valid email address.');
       return;
     }
 
+    setEmailError('');
+    setFormError('');
     setIsSubmitting(true);
     try {
       await requestPasswordReset(normalizedEmail);
       setSubmitted(true);
     } catch (error) {
-      showToast(error?.response?.data?.message || 'Could not send the reset link. Please try again.', 'error');
+      setFormError(error?.response?.data?.message || 'Could not send the reset link. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -70,15 +72,23 @@ const ForgotPassword = () => {
                 id="reset-email"
                 type="email"
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
                 autoComplete="email"
                 maxLength={254}
                 required
-                className="h-12 w-full rounded-xl border border-base-300 bg-base-100 pl-10 pr-3 text-sm text-base-content outline-none ring-2 ring-transparent transition placeholder:text-base-content/40 focus:border-primary-500 focus:ring-primary-500/15"
+                aria-invalid={Boolean(emailError)}
+                aria-describedby={emailError ? 'reset-email-error' : undefined}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setEmailError('');
+                  setFormError('');
+                }}
+                className={`h-12 w-full rounded-xl border bg-base-100 pl-10 pr-3 text-sm text-base-content outline-none ring-2 ring-transparent transition placeholder:text-base-content/40 ${emailError ? 'border-error/50 focus:border-error focus:ring-error/15' : 'border-base-300 focus:border-primary-500 focus:ring-primary-500/15'}`}
                 placeholder="you@example.com"
               />
             </div>
+            {emailError && <p id="reset-email-error" className="mt-2 text-xs font-medium text-red-600" role="alert">{emailError}</p>}
           </div>
+          {formError && <p className="rounded-xl border border-red-600/20 bg-red-600/10 px-4 py-3 text-sm font-medium text-red-600" role="alert">{formError}</p>}
           <button
             type="submit"
             disabled={isSubmitting || !email.trim()}

@@ -6,16 +6,13 @@ import { GoogleOAuthProvider } from '@react-oauth/google';
 import App from '@/app/App';
 import '@/index.css';
 import { AuthProvider } from '@/features/auth/contexts/AuthContext';
-import { ToastProvider } from '@/shared/contexts/ToastContext';
 
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
 const app = (
   <BrowserRouter>
-    <ToastProvider>
-      <AuthProvider>
-        <App />
-      </AuthProvider>
-    </ToastProvider>
+    <AuthProvider>
+      <App />
+    </AuthProvider>
   </BrowserRouter>
 );
 

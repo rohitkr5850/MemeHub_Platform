@@ -1,12 +1,10 @@
-import { Laugh } from "lucide-react";
-
-const BrandMark = ({ className = "", iconSize = 24 }) => (
-  <span
+const BrandMark = ({ className = "" }) => (
+  <img
+    src="/Memehub.png?v=20261229"
+    alt=""
     aria-hidden="true"
-    className={`grid shrink-0 place-items-center bg-gradient-to-br from-primary-400 to-primary-600 text-white shadow-md shadow-primary-500/20 ${className}`}
-  >
-    <Laugh size={iconSize} strokeWidth={2.4} />
-  </span>
+    className={`block shrink-0 object-contain ${className}`}
+  />
 );
 
 export default BrandMark;

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
-import { Laugh, ArrowLeft } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { motion } from 'framer-motion';
+import BrandMark from '@/shared/components/ui/BrandMark';
 
 const NotFound = () => {
   return (
@@ -12,7 +13,7 @@ const NotFound = () => {
         className="bg-base-100 p-8 rounded-lg shadow-lg"
       >
         <div className="mb-6">
-          <Laugh className="w-24 h-24 mx-auto text-neutral-400" />
+          <BrandMark className="mx-auto h-24 w-24 rounded-3xl" />
           <h1 className="text-3xl font-bold mt-4">404 - Page Not Found</h1>
           <p className="mt-2 text-lg">
             The meme you&apos;re looking for has vanished into the internet void.

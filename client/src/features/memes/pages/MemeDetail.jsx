@@ -13,7 +13,6 @@ import {
 
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import useMemeView from '@/features/memes/hooks/useMemeView';
-import { useToast } from '@/shared/hooks/useToast';
 import LoadingSpinner from '@/shared/components/ui/LoadingSpinner';
 import {
   addComment,
@@ -57,11 +56,12 @@ const MemeDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user, isAuthenticated, updateMemeVote } = useAuth();
-  const { showToast } = useToast();
 
   const [meme, setMeme] = useState(null);
   const [loading, setLoading] = useState(true);
   const [comment, setComment] = useState('');
+  const [commentMessage, setCommentMessage] = useState(null);
+  const [interactionMessage, setInteractionMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isVoting, setIsVoting] = useState(false);
   const [isLiked, setIsLiked] = useState(() => user?.upvotedMemes?.includes(String(id)) ?? false);
@@ -84,10 +84,7 @@ const MemeDetail = () => {
         const data = await getMemeById(id);
         if (isActive) setMeme(data);
       } catch {
-        if (isActive) {
-          showToast('Failed to load meme', 'error');
-          navigate('/');
-        }
+        if (isActive) navigate('/');
       } finally {
         if (isActive) setLoading(false);
       }
@@ -97,7 +94,7 @@ const MemeDetail = () => {
     return () => {
       isActive = false;
     };
-  }, [id, navigate, showToast]);
+  }, [id, navigate]);
 
   useEffect(() => {
     const commentsList = commentsListRef.current;
@@ -125,8 +122,12 @@ const MemeDetail = () => {
   };
 
   const handleLike = async () => {
-    if (!isAuthenticated) return showToast('You need to login to vote', 'info');
+    if (!isAuthenticated) {
+      setInteractionMessage('Sign in to vote on memes.');
+      return;
+    }
     if (isVoting) return;
+    setInteractionMessage('');
     const nextLiked = !isLiked;
     const previousVote = user?.upvotedMemes?.includes(String(id))
       ? 'up'
@@ -153,7 +154,7 @@ const MemeDetail = () => {
       setIsLiked(!nextLiked);
       setOptimisticLikeCount(null);
       updateMemeVote(id, previousVote);
-      showToast('Failed to update vote', 'error');
+      setInteractionMessage('Could not update your vote. Try again.');
     } finally {
       setIsVoting(false);
     }
@@ -174,26 +175,33 @@ const MemeDetail = () => {
 
     try {
       await copyToClipboard(url);
-      showToast('Meme link copied to clipboard', 'success');
+      setInteractionMessage('Meme link copied.');
     } catch {
-      showToast('Could not copy the link. Please copy it from your browser.', 'error');
+      setInteractionMessage('Could not copy the link. Please copy it from your browser.');
     }
   };
 
   const handleCommentSubmit = async (event) => {
     event.preventDefault();
 
-    if (!isAuthenticated) return showToast('You need to login to comment', 'info');
-    if (!comment.trim()) return showToast('Comment cannot be empty', 'warning');
+    if (!isAuthenticated) {
+      setCommentMessage({ type: 'error', text: 'Sign in to join the conversation.' });
+      return;
+    }
+    if (!comment.trim()) {
+      setCommentMessage({ type: 'error', text: 'Write a comment before sending.' });
+      return;
+    }
 
+    setCommentMessage(null);
     try {
       setIsSubmitting(true);
       await addComment(id, comment.trim());
       await refreshMeme();
       setComment('');
-      showToast('Comment added!', 'success');
+      setCommentMessage({ type: 'success', text: 'Comment added.' });
     } catch {
-      showToast('Failed to add comment', 'error');
+      setCommentMessage({ type: 'error', text: 'Could not add your comment. Try again.' });
     } finally {
       setIsSubmitting(false);
     }
@@ -301,6 +309,11 @@ const MemeDetail = () => {
             <span>{optimisticLikeCount ?? meme.upvotes ?? 0}</span>
           </button>
           <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-gray-500"><Eye size={15} />{views} views</span>
+          {interactionMessage && (
+            <p className="w-full text-xs text-base-content/65" role="status" aria-live="polite">
+              {interactionMessage}
+            </p>
+          )}
         </div>
       </section>
 
@@ -341,12 +354,20 @@ const MemeDetail = () => {
         </div>
 
         <form onSubmit={handleCommentSubmit} className="-mx-4 shrink-0 border-t border-base-300 px-4 pb-4 pt-1.5 sm:-mx-5 sm:px-5 lg:-mx-5 lg:px-5">
+          {commentMessage && (
+            <p className={`mb-2 text-xs font-medium ${commentMessage.type === 'error' ? 'text-red-600' : 'text-success'}`} role={commentMessage.type === 'error' ? 'alert' : 'status'}>
+              {commentMessage.text}
+            </p>
+          )}
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <input
                 type="text"
                 value={comment}
-                onChange={(event) => setComment(event.target.value)}
+                onChange={(event) => {
+                  setComment(event.target.value);
+                  setCommentMessage(null);
+                }}
                 placeholder={isAuthenticated ? 'Add to the conversation…' : 'Log in to join the conversation'}
                 maxLength={140}
                 className="w-full rounded-xl border border-base-300 bg-base-200 py-3 pl-3.5 pr-14 text-sm outline-none transition placeholder:text-gray-500 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"

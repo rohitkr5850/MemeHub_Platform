@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import AlternateEmailRounded from "@mui/icons-material/AlternateEmailRounded";
@@ -10,9 +10,9 @@ import VisibilityOffRounded from "@mui/icons-material/VisibilityOffRounded";
 
 import AuthLayout from "@/features/auth/components/AuthLayout";
 import GoogleAuthButton from "@/features/auth/components/GoogleAuthButton";
+import { checkRegistrationAvailability } from "@/features/auth/services/registrationService";
 import LoadingSpinner from "@/shared/components/ui/LoadingSpinner";
 import { useAuth } from "@/features/auth/hooks/useAuth";
-import { useToast } from "@/shared/hooks/useToast";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
 const USERNAME_PATTERN = /^[A-Za-z0-9_]{6,30}$/;
@@ -20,38 +20,124 @@ const googleSignInAvailable = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID?.tri
 
 const Register = () => {
   const { register: registerUser, googleLogin } = useAuth();
-  const { showToast } = useToast();
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [availability, setAvailability] = useState({ username: "idle", email: "idle" });
 
   const {
     register,
     handleSubmit,
+    watch,
+    setError,
+    clearErrors,
+    getFieldState,
+    setFocus,
     formState: { errors, isSubmitting, isValid },
   } = useForm({ mode: "onChange" });
+  const usernameValue = watch("username", "");
+  const emailValue = watch("email", "");
+
+  useEffect(() => {
+    const value = usernameValue.trim();
+    const currentError = getFieldState("username").error;
+    if (currentError?.type === "availability" || currentError?.type === "server") {
+      clearErrors("username");
+    }
+    setAvailability((current) => ({ ...current, username: "idle" }));
+    if (!value || !USERNAME_PATTERN.test(value)) return undefined;
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(async () => {
+      setAvailability((current) => ({ ...current, username: "checking" }));
+      try {
+        const result = await checkRegistrationAvailability({ username: value }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (result.usernameExists) {
+          setAvailability((current) => ({ ...current, username: "taken" }));
+          setError("username", { type: "availability", message: "This username is already taken." });
+        } else {
+          setAvailability((current) => ({ ...current, username: "available" }));
+          if (getFieldState("username").error?.type === "availability") clearErrors("username");
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setAvailability((current) => ({ ...current, username: "error" }));
+        }
+      }
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [usernameValue, clearErrors, getFieldState, setError]);
+
+  useEffect(() => {
+    const value = emailValue.trim().toLowerCase();
+    const currentError = getFieldState("email").error;
+    if (currentError?.type === "availability" || currentError?.type === "server") {
+      clearErrors("email");
+    }
+    setAvailability((current) => ({ ...current, email: "idle" }));
+    if (!value || value.length > 254 || !EMAIL_PATTERN.test(value)) return undefined;
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(async () => {
+      setAvailability((current) => ({ ...current, email: "checking" }));
+      try {
+        const result = await checkRegistrationAvailability({ email: value }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (result.emailExists) {
+          setAvailability((current) => ({ ...current, email: "taken" }));
+          setError("email", { type: "availability", message: "This email address is already registered." });
+        } else {
+          setAvailability((current) => ({ ...current, email: "available" }));
+          if (getFieldState("email").error?.type === "availability") clearErrors("email");
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setAvailability((current) => ({ ...current, email: "error" }));
+        }
+      }
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [emailValue, clearErrors, getFieldState, setError]);
 
   const onSubmit = async (data) => {
+    setFormError("");
     try {
       await registerUser(data.username, data.email.trim().toLowerCase(), data.password);
-      showToast("Account created successfully!", "success");
       navigate("/");
     } catch (error) {
-      const message = error?.response?.data?.message || "Signup failed. Please check your details and try again.";
-      showToast(message, "error");
+      const response = error?.response?.data;
+      if (response?.field === "username" || response?.field === "email") {
+        setError(response.field, {
+          type: "server",
+          message: response.message || "This value is already in use.",
+        });
+        setAvailability((current) => ({ ...current, [response.field]: "taken" }));
+        setFocus(response.field);
+      } else {
+        setFormError(response?.message || "Signup failed. Please check your details and try again.");
+      }
     }
   };
 
   const handleGoogleSuccess = async (response) => {
     if (!response.credential) {
-      showToast("Google signup failed. Please try again.", "error");
+      setFormError("Google signup failed. Please try again.");
       return;
     }
     try {
       await googleLogin(response.credential);
-      showToast("Signed up with Google!", "success");
       navigate("/");
     } catch (error) {
-      showToast(error?.response?.data?.message || "Google signup failed. Please try again.", "error");
+      setFormError(error?.response?.data?.message || "Google signup failed. Please try again.");
     }
   };
 
@@ -87,6 +173,7 @@ const Register = () => {
               aria-describedby={errors.username ? "username-error" : "username-help"}
               {...register("username", {
                 required: "Username is required.",
+                onChange: () => setFormError(""),
                 minLength: { value: 6, message: "Username must be at least 6 characters." },
                 maxLength: { value: 30, message: "Username can be up to 30 characters." },
                 pattern: {
@@ -100,7 +187,11 @@ const Register = () => {
             />
           </div>
           {errors.username ? (
-            <p id="username-error" className="mt-1.5 text-xs text-error" role="alert">{errors.username.message}</p>
+            <p id="username-error" className="mt-1.5 text-xs font-medium text-red-600" role="alert">{errors.username.message}</p>
+          ) : availability.username === "checking" ? (
+            <p id="username-help" className="mt-1.5 text-xs text-base-content/55" aria-live="polite">Checking username…</p>
+          ) : availability.username === "error" ? (
+            <p id="username-help" className="mt-1.5 text-xs font-medium text-red-600" aria-live="polite">Couldn’t check right now. We’ll verify it when you sign up.</p>
           ) : (
             <p id="username-help" className="mt-1.5 text-xs text-base-content/55">6–30 characters; letters, numbers, and underscores.</p>
           )}
@@ -120,9 +211,10 @@ const Register = () => {
               autoComplete="email"
               maxLength={254}
               aria-invalid={Boolean(errors.email)}
-              aria-describedby={errors.email ? "email-error" : undefined}
+              aria-describedby={errors.email ? "email-error" : (availability.email === "checking" || availability.email === "error" ? "email-help" : undefined)}
               {...register("email", {
                 required: "Email address is required.",
+                onChange: () => setFormError(""),
                 maxLength: { value: 254, message: "Email address can be up to 254 characters." },
                 pattern: { value: EMAIL_PATTERN, message: "Enter a valid email address." },
               })}
@@ -131,7 +223,13 @@ const Register = () => {
               spellCheck="false"
             />
           </div>
-          {errors.email && <p id="email-error" className="mt-1.5 text-xs text-error" role="alert">{errors.email.message}</p>}
+          {errors.email ? (
+            <p id="email-error" className="mt-1.5 text-xs font-medium text-red-600" role="alert">{errors.email.message}</p>
+          ) : availability.email === "checking" ? (
+            <p id="email-help" className="mt-1.5 text-xs text-base-content/55" aria-live="polite">Checking email…</p>
+          ) : availability.email === "error" ? (
+            <p id="email-help" className="mt-1.5 text-xs font-medium text-red-600" aria-live="polite">Couldn’t check right now. We’ll verify it when you sign up.</p>
+          ) : null}
         </div>
 
         <div>
@@ -151,6 +249,7 @@ const Register = () => {
               aria-describedby={errors.password ? "password-error" : "password-help"}
               {...register("password", {
                 required: "Password is required.",
+                onChange: () => setFormError(""),
                 minLength: { value: 8, message: "Password must be at least 8 characters." },
                 maxLength: { value: 128, message: "Password can be up to 128 characters." },
                 validate: (value) => value.trim().length > 0 || "Password can't contain only spaces.",
@@ -169,7 +268,7 @@ const Register = () => {
             </button>
           </div>
           {errors.password ? (
-            <p id="password-error" className="mt-1.5 text-xs text-error" role="alert">{errors.password.message}</p>
+            <p id="password-error" className="mt-1.5 text-xs font-medium text-red-600" role="alert">{errors.password.message}</p>
           ) : (
             <p id="password-help" className="mt-1.5 text-xs text-base-content/55">Use 8–128 characters. Keep it private.</p>
           )}
@@ -177,12 +276,17 @@ const Register = () => {
 
         <button
           type="submit"
-          disabled={isSubmitting || !isValid}
+          disabled={isSubmitting || !isValid || availability.username === "checking" || availability.username === "taken" || availability.email === "checking" || availability.email === "taken"}
           className="mt-2 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary-500 px-5 text-sm font-bold text-white shadow-lg shadow-primary-500/20 transition hover:bg-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-base-100 disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
         >
           {isSubmitting ? <LoadingSpinner size="sm" color="text-white" /> : <ArrowForwardRounded fontSize="small" aria-hidden="true" />}
           {isSubmitting ? "Creating account…" : "Create account"}
         </button>
+        {formError && (
+          <p className="rounded-xl border border-red-600/20 bg-red-600/10 px-4 py-3 text-sm font-medium text-red-600" role="alert">
+            {formError}
+          </p>
+        )}
       </form>
 
       <div className="mt-4">
@@ -195,7 +299,7 @@ const Register = () => {
             </div>
             <GoogleAuthButton
               onSuccess={handleGoogleSuccess}
-              onError={() => showToast("Google signup failed. Please try again.", "error")}
+              onError={() => setFormError("Google signup failed. Please try again.")}
               text="signup_with"
             />
           </>

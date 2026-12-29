@@ -11,7 +11,6 @@ import AuthLayout from "@/features/auth/components/AuthLayout";
 import GoogleAuthButton from "@/features/auth/components/GoogleAuthButton";
 import LoadingSpinner from "@/shared/components/ui/LoadingSpinner";
 import { useAuth } from "@/features/auth/hooks/useAuth";
-import { useToast } from "@/shared/hooks/useToast";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
 const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,30}$/;
@@ -33,37 +32,43 @@ const validateIdentifier = (value) => {
 
 const Login = () => {
   const { login, googleLogin } = useAuth();
-  const { showToast } = useToast();
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
+  const [formError, setFormError] = useState("");
   const {
     register,
     handleSubmit,
+    setError,
+    setFocus,
     formState: { errors, isSubmitting, isValid },
   } = useForm({ mode: "onChange" });
 
   const onSubmit = async ({ identifier, password }) => {
+    setFormError("");
     try {
       await login(identifier.trim(), password);
-      showToast("Successfully logged in!", "success");
       navigate("/");
     } catch (error) {
       const message = error?.response?.data?.message || "Login failed. Please check your details and try again.";
-      showToast(message, "error");
+      if (/invalid email or password/i.test(message)) {
+        setError("password", { type: "server", message: "Email or password is incorrect." });
+        setFocus("password");
+      } else {
+        setFormError(message);
+      }
     }
   };
 
   const handleGoogleSuccess = async (response) => {
     if (!response.credential) {
-      showToast("Google login failed. Please try again.", "error");
+      setFormError("Google login failed. Please try again.");
       return;
     }
     try {
       await googleLogin(response.credential);
-      showToast("Logged in with Google!", "success");
       navigate("/");
     } catch (error) {
-      showToast(error?.response?.data?.message || "Google login failed. Please try again.", "error");
+      setFormError(error?.response?.data?.message || "Google login failed. Please try again.");
     }
   };
 
@@ -99,6 +104,7 @@ const Login = () => {
               aria-describedby={errors.identifier ? "identifier-error" : undefined}
               {...register("identifier", {
                 required: "Enter your email address or username.",
+                onChange: () => setFormError(""),
                 validate: validateIdentifier,
                 maxLength: { value: 320, message: "Email or username is too long." },
               })}
@@ -107,7 +113,7 @@ const Login = () => {
               spellCheck="false"
             />
           </div>
-          {errors.identifier && <p id="identifier-error" className="mt-2 text-xs text-error" role="alert">{errors.identifier.message}</p>}
+          {errors.identifier && <p id="identifier-error" className="mt-2 text-xs font-medium text-red-600" role="alert">{errors.identifier.message}</p>}
         </div>
 
         <div>
@@ -127,6 +133,7 @@ const Login = () => {
               aria-describedby={errors.password ? "password-error" : undefined}
               {...register("password", {
                 required: "Password is required.",
+                onChange: () => setFormError(""),
                 maxLength: { value: 128, message: "Password can be up to 128 characters." },
               })}
               className={`h-12 w-full rounded-xl border bg-base-100 pl-10 pr-12 text-sm text-base-content outline-none ring-2 ring-transparent transition placeholder:text-base-content/40 ${errors.password ? "border-error/50 focus:border-error focus:ring-error/15" : "border-base-300 focus:border-primary-500 focus:ring-primary-500/15"}`}
@@ -143,10 +150,16 @@ const Login = () => {
             </button>
           </div>
           <div className="mt-2 flex items-start justify-between gap-3">
-            {errors.password ? <p id="password-error" className="text-xs text-error" role="alert">{errors.password.message}</p> : <span />}
+            {errors.password ? <p id="password-error" className="text-xs font-medium text-red-600" role="alert">{errors.password.message}</p> : <span />}
             <Link to="/forgot-password" className="shrink-0 text-xs font-semibold text-primary-600 underline-offset-4 hover:underline">Forgot password?</Link>
           </div>
         </div>
+
+        {formError && (
+          <p className="rounded-xl border border-red-600/20 bg-red-600/10 px-4 py-3 text-sm font-medium text-red-600" role="alert">
+            {formError}
+          </p>
+        )}
 
         <button
           type="submit"
@@ -168,7 +181,7 @@ const Login = () => {
             </div>
             <GoogleAuthButton
               onSuccess={handleGoogleSuccess}
-              onError={() => showToast("Google login failed. Please try again.", "error")}
+              onError={() => setFormError("Google login failed. Please try again.")}
               text="signin_with"
             />
           </>

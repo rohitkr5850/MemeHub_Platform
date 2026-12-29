@@ -13,6 +13,29 @@ const router = express.Router();
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 const passwordResetWindowMs = 15 * 60 * 1000;
 const resetRequestsByIp = new Map();
+const availabilityWindowMs = 60 * 1000;
+const availabilityRequestsByIp = new Map();
+
+function isAvailabilityRateLimited(ip) {
+  const now = Date.now();
+  if (availabilityRequestsByIp.size > 512) {
+    for (const [key, bucket] of availabilityRequestsByIp) {
+      if (now - bucket.startedAt >= availabilityWindowMs) availabilityRequestsByIp.delete(key);
+    }
+    while (availabilityRequestsByIp.size > 512) {
+      availabilityRequestsByIp.delete(availabilityRequestsByIp.keys().next().value);
+    }
+  }
+
+  const current = availabilityRequestsByIp.get(ip);
+  if (!current || now - current.startedAt >= availabilityWindowMs) {
+    availabilityRequestsByIp.set(ip, { startedAt: now, count: 1 });
+    return false;
+  }
+
+  current.count += 1;
+  return current.count > 90;
+}
 
 function isResetRequestRateLimited(ip) {
   const now = Date.now();
@@ -71,6 +94,47 @@ async function publicUser(user) {
   });
 }
 
+router.post('/exist', async (req, res) => {
+  try {
+    if (isAvailabilityRateLimited(req.ip || 'unknown')) {
+      return res.status(429).json({
+        code: 'AVAILABILITY_RATE_LIMITED',
+        message: 'Too many checks. Wait a moment and try again.',
+      });
+    }
+
+    const body = req.body || {};
+    const username = String(body.username || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!username && !email) {
+      return res.status(400).json({ code: 'FIELD_REQUIRED', message: 'Enter a username or email address to check.' });
+    }
+    if (username && !/^[a-zA-Z0-9_]{6,30}$/.test(username)) {
+      return res.status(400).json({
+        code: 'INVALID_USERNAME',
+        field: 'username',
+        message: 'Use 6–30 letters, numbers, or underscores for your username.',
+      });
+    }
+    if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email))) {
+      return res.status(400).json({ code: 'INVALID_EMAIL', field: 'email', message: 'Enter a valid email address.' });
+    }
+
+    const [existingUsername, existingEmail] = await Promise.all([
+      username ? User.findOne({ where: { username }, attributes: ['id'] }) : null,
+      email ? User.findOne({ where: { email }, attributes: ['id'] }) : null,
+    ]);
+
+    return res.json({
+      usernameExists: username ? Boolean(existingUsername) : null,
+      emailExists: email ? Boolean(existingEmail) : null,
+    });
+  } catch (error) {
+    console.error('Registration availability check error:', error);
+    return res.status(500).json({ code: 'AVAILABILITY_CHECK_FAILED', message: 'Could not check availability right now.' });
+  }
+});
+
 router.post('/register', async (req, res) => {
   try {
     const username = String(req.body.username || '');
@@ -88,9 +152,19 @@ router.post('/register', async (req, res) => {
     }
 
     const existing = await User.findOne({ where: { email } });
-    if (existing) return res.status(400).json({ message: 'Email already in use' });
+    if (existing) {
+      return res.status(409).json({
+        code: 'EMAIL_ALREADY_EXISTS',
+        field: 'email',
+        message: 'This email address is already registered.',
+      });
+    }
     if (await User.findOne({ where: { username } })) {
-      return res.status(400).json({ message: 'Username already taken' });
+      return res.status(409).json({
+        code: 'USERNAME_ALREADY_EXISTS',
+        field: 'username',
+        message: 'This username is already taken.',
+      });
     }
 
     const user = await User.create({ username, email, password: await bcrypt.hash(password, 12) });
@@ -102,7 +176,26 @@ router.post('/register', async (req, res) => {
   } catch (error) {
     console.error('Registration error:', error);
     if (error.name === 'SequelizeUniqueConstraintError') {
-      return res.status(400).json({ message: 'Email or username already in use' });
+      const duplicateField = error.errors?.find((entry) => ['email', 'username'].includes(entry.path))?.path
+        || Object.keys(error.fields || {}).find((field) => ['email', 'username'].includes(field));
+      if (duplicateField === 'email') {
+        return res.status(409).json({
+          code: 'EMAIL_ALREADY_EXISTS',
+          field: 'email',
+          message: 'This email address is already registered.',
+        });
+      }
+      if (duplicateField === 'username') {
+        return res.status(409).json({
+          code: 'USERNAME_ALREADY_EXISTS',
+          field: 'username',
+          message: 'This username is already taken.',
+        });
+      }
+      return res.status(409).json({
+        code: 'ACCOUNT_DETAILS_ALREADY_EXISTS',
+        message: 'That email address or username is already in use.',
+      });
     }
     return res.status(500).json({ message: 'Server error during registration' });
   }
@@ -177,11 +270,14 @@ router.post('/forgot-password', async (req, res) => {
 
     const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
     const resetUrl = `${clientUrl}/reset-password?token=${encodeURIComponent(token)}`;
+    const emailLogoUrl = process.env.EMAIL_LOGO_URL?.trim() || `${clientUrl}/Memehub.png`;
+    const escapedEmailLogoUrl = emailLogoUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+    const emailLogoMarkup = `<img src="${escapedEmailLogoUrl}" width="44" height="44" alt="MemeHub" style="display:block;width:44px;height:44px;border:0;border-radius:15px;">`;
     try {
       await mailer.transporter.sendMail({
         from: { name: 'MemeHub', address: mailer.sender },
         to: user.email,
-        subject: 'Reset your MemeHub password',
+        subject: 'Your MemeHub password reset link',
         text: [
           'MemeHub · Your meme community',
           '────────────────────────────',
@@ -209,10 +305,8 @@ router.post('/forgot-password', async (req, res) => {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background:#ffffff;border:1px solid #e7e5e4;border-top:4px solid #f97316;border-radius:18px;overflow:hidden;">
           <tr><td style="padding:24px 30px 21px;border-bottom:1px solid #f1f0ee;">
             <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
-              <td width="44" height="44" align="center" valign="middle" style="width:44px;height:44px;border-radius:15px;background-color:#f97316;background-image:linear-gradient(135deg,#fb923c 0%,#ea580c 100%);">
-                <svg xmlns="http://www.w3.org/2000/svg" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;margin:auto;">
-                  <circle cx="12" cy="12" r="10"/><path d="M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>
-                </svg>
+              <td width="44" height="44" align="center" valign="middle" style="width:44px;height:44px;">
+                ${emailLogoMarkup}
               </td>
               <td style="padding-left:12px;vertical-align:middle;">
                 <div style="font-size:21px;line-height:1.15;font-weight:700;letter-spacing:-0.5px;color:#18181b;">Meme<span style="color:#f97316;">Hub</span></div>

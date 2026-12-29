@@ -8,33 +8,34 @@ import VisibilityOffRounded from '@mui/icons-material/VisibilityOffRounded';
 
 import AuthLayout from '@/features/auth/components/AuthLayout';
 import LoadingSpinner from '@/shared/components/ui/LoadingSpinner';
-import { useToast } from '@/shared/hooks/useToast';
 import { resetPassword } from '@/features/auth/services/passwordResetService';
 
 const ResetPassword = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { showToast } = useToast();
   const token = searchParams.get('token') || '';
   const validToken = /^[a-f0-9]{64}$/i.test(token);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [formError, setFormError] = useState('');
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (password.length < 8 || password.length > 128 || !password.trim()) {
-      showToast('Password must be 8–128 characters and cannot be blank.', 'warning');
+      setPasswordError('Password must be 8–128 characters and cannot be blank.');
       return;
     }
 
+    setPasswordError('');
+    setFormError('');
     setIsSubmitting(true);
     try {
-      const result = await resetPassword(token, password);
-      showToast(result.message, 'success');
+      await resetPassword(token, password);
       navigate('/login', { replace: true });
     } catch (error) {
-      showToast(error?.response?.data?.message || 'Could not reset the password. Please try again.', 'error');
+      setFormError(error?.response?.data?.message || 'Could not reset the password. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -72,13 +73,18 @@ const ResetPassword = () => {
                 id="new-password"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
                 autoComplete="new-password"
                 minLength={8}
                 maxLength={128}
                 required
-                aria-describedby="new-password-help"
-                className="h-12 w-full rounded-xl border border-base-300 bg-base-100 pl-10 pr-12 text-sm text-base-content outline-none ring-2 ring-transparent transition placeholder:text-base-content/40 focus:border-primary-500 focus:ring-primary-500/15"
+                aria-describedby={passwordError ? 'new-password-error new-password-help' : 'new-password-help'}
+                aria-invalid={Boolean(passwordError)}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setPasswordError('');
+                  setFormError('');
+                }}
+                className={`h-12 w-full rounded-xl border bg-base-100 pl-10 pr-12 text-sm text-base-content outline-none ring-2 ring-transparent transition placeholder:text-base-content/40 ${passwordError ? 'border-error/50 focus:border-error focus:ring-error/15' : 'border-base-300 focus:border-primary-500 focus:ring-primary-500/15'}`}
                 placeholder="Enter your new password"
               />
               <button
@@ -91,8 +97,10 @@ const ResetPassword = () => {
                 {showPassword ? <VisibilityOffRounded fontSize="small" /> : <VisibilityRounded fontSize="small" />}
               </button>
             </div>
+            {passwordError && <p id="new-password-error" className="mt-2 text-xs font-medium text-red-600" role="alert">{passwordError}</p>}
             <p id="new-password-help" className="mt-2 text-xs text-base-content/55">Use 8–128 characters. Avoid an all-space password.</p>
           </div>
+          {formError && <p className="rounded-xl border border-red-600/20 bg-red-600/10 px-4 py-3 text-sm font-medium text-red-600" role="alert">{formError}</p>}
           <button
             type="submit"
             disabled={isSubmitting || !password}

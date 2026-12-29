@@ -47,7 +47,7 @@ export default {
         },
         success: { 500: '#22c55e' },
         warning: { 500: '#eab308' },
-        error: { 500: '#ef4444' },
+        error: { 500: '#dc2626' },
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
@@ -89,7 +89,7 @@ export default {
           info: '#3abff8',
           success: '#22c55e',
           warning: '#eab308',
-          error: '#ef4444',
+          error: '#dc2626',
         },
         memeHubDark: {
           primary: '#f97316',
@@ -102,7 +102,7 @@ export default {
           info: '#3abff8',
           success: '#22c55e',
           warning: '#eab308',
-          error: '#ef4444',
+          error: '#dc2626',
         },
       },
     ],

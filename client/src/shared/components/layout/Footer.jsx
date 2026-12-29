@@ -36,7 +36,7 @@ function Footer() {
               aria-label="MemeHub home"
               className="group inline-flex items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-base-200"
             >
-              <BrandMark iconSize={22} className="h-10 w-10 rounded-[14px] transition duration-200 group-hover:-rotate-3 group-hover:scale-105" />
+              <BrandMark className="h-10 w-10 rounded-[14px] transition duration-200 group-hover:-rotate-3 group-hover:scale-105" />
               <span className="font-display text-xl font-extrabold tracking-tight text-base-content">
                 Meme<span className="text-primary-500">Hub</span>
               </span>
