@@ -69,6 +69,9 @@ function getPasswordResetMailer() {
       port,
       secure: port === 465,
       requireTLS: port !== 465,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
       auth: { user: BREVO_SMTP_LOGIN, pass: BREVO_SMTP_KEY },
     }),
   };
@@ -338,9 +341,14 @@ router.post('/forgot-password', async (req, res) => {
   </body>
 </html>`,
       });
-    } catch {
+    } catch (error) {
       await PasswordResetToken.destroy({ where: { tokenHash } });
-      console.error('Password reset email could not be sent. Check Brevo SMTP configuration.');
+      console.error('Password reset email send failed:', {
+        code: error?.code,
+        command: error?.command,
+        responseCode: error?.responseCode,
+        message: error?.message,
+      });
       return res.status(502).json({ message: 'Could not send the reset email right now. Please try again later.' });
     }
 

@@ -32,7 +32,10 @@ const ForgotPassword = () => {
       await requestPasswordReset(normalizedEmail);
       setSubmitted(true);
     } catch (error) {
-      setFormError(error?.response?.data?.message || 'Could not send the reset link. Please try again.');
+      const timedOut = error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT';
+      setFormError(timedOut
+        ? 'The request timed out. Check your inbox before requesting another reset link.'
+        : error?.response?.data?.message || 'Could not send the reset link. Please try again.');
     } finally {
       setIsSubmitting(false);
     }

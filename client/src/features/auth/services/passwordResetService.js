@@ -1,7 +1,8 @@
 import api from '@/shared/lib/api';
 
 export const requestPasswordReset = async (email) => {
-  const response = await api.post('/auth/forgot-password', { email });
+  // Render may need time to wake up, and SMTP delivery takes longer than the default API timeout.
+  const response = await api.post('/auth/forgot-password', { email }, { timeout: 60_000 });
   return response.data;
 };
 
